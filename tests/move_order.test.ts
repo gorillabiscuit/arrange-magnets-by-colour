@@ -105,4 +105,35 @@ describe("order of moves", () => {
     const skipped = { preferNear: { x: 0, y: 0 }, magnetIdsToLeaveForLater: new Set(["near"]) };
     expect(chooseNextMove(magnets, DOOR_WIDTH, DOOR_HEIGHT, TOLERANCE, skipped)!.magnetId).toBe("far");
   });
+
+  it("never parks a magnet where it already is or on the spot it has to free, so the moves always finish", () => {
+    // Two magnets on each other's targets in a door with little spare room.
+    const magnets: MagnetPosition[] = [
+      { id: "a", current: { x: 4, y: 4, width: 20, height: 20 }, target: { x: 30, y: 4, width: 20, height: 20 } },
+      { id: "b", current: { x: 30, y: 4, width: 20, height: 20 }, target: { x: 4, y: 4, width: 20, height: 20 } },
+      { id: "c", current: { x: 60, y: 24, width: 20, height: 20 }, target: { x: 60, y: 4, width: 20, height: 20 } },
+    ];
+    for (let moves = 0; ; moves++) {
+      expect(moves).toBeLessThan(10);
+      const move = chooseNextMove(magnets, 96, 48, TOLERANCE);
+      if (!move) break;
+      const mover = magnets.find((m) => m.id === move.magnetId)!;
+      if (move.kind === "park") expect(rectsOverlap(move.destination, mover.current)).toBe(false);
+      mover.current = move.destination;
+    }
+    for (const magnet of magnets) expect(isOnItsTarget(magnet, TOLERANCE)).toBe(true);
+  });
+
+  it("asks for a different magnet to move out of the way after a 'skip'", () => {
+    const left = { x: 100, y: 100, width: 40, height: 40 };
+    const right = { x: 300, y: 100, width: 40, height: 40 };
+    const magnets: MagnetPosition[] = [
+      { id: "a", current: left, target: right },
+      { id: "b", current: right, target: left },
+    ];
+    const first = chooseNextMove(magnets, DOOR_WIDTH, DOOR_HEIGHT, TOLERANCE)!;
+    const afterSkip = chooseNextMove(magnets, DOOR_WIDTH, DOOR_HEIGHT, TOLERANCE, { magnetIdsToLeaveForLater: new Set([first.magnetId]) })!;
+    expect(afterSkip.kind).toBe("park");
+    expect(afterSkip.magnetId).not.toBe(first.magnetId);
+  });
 });

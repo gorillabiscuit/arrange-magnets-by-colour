@@ -68,20 +68,30 @@ export function chooseNextMove(
   }
 
   // Every remaining target is occupied. Free the target with the fewest magnets on it by parking one of them.
-  let easiestToFree = waiting[0];
-  for (const magnet of waiting) {
-    if (magnetsInTheWayOf(magnet, magnets, placementTolerance).length < magnetsInTheWayOf(easiestToFree, magnets, placementTolerance).length) {
-      easiestToFree = magnet;
-    }
+  // A magnet the user said "skip" to is only asked to move out of the way when no other choice is left.
+  const leftForLater = (magnet: MagnetPosition) => options.magnetIdsToLeaveForLater?.has(magnet.id) ?? false;
+  const blockersOf = (magnet: MagnetPosition) => magnetsInTheWayOf(magnet, magnets, placementTolerance);
+  const freeable = waiting.filter((magnet) => blockersOf(magnet).some((blocker) => !leftForLater(blocker)));
+  const choices = freeable.length > 0 ? freeable : waiting;
+  let easiestToFree = choices[0];
+  for (const magnet of choices) {
+    if (blockersOf(magnet).length < blockersOf(easiestToFree).length) easiestToFree = magnet;
   }
-  const magnetToPark = magnetsInTheWayOf(easiestToFree, magnets, placementTolerance)[0];
-  const destination = findParkingSpot(magnetToPark, magnets, waiting, doorWidth, doorHeight, options.blockedAreas ?? []);
+  const blockers = blockersOf(easiestToFree);
+  const magnetToPark = blockers.find((blocker) => !leftForLater(blocker)) ?? blockers[0];
+  const destination = findParkingSpot(magnetToPark, easiestToFree.target, magnets, waiting, doorWidth, doorHeight, options.blockedAreas ?? []);
   return { magnetId: magnetToPark.id, kind: "park", destination };
 }
 
-/** An empty spot for a magnet, preferring spots that are on nobody's unfinished target, then the nearest. */
+/**
+ * An empty spot for a magnet that is in the way, preferring spots that are on nobody's
+ * unfinished target, then the nearest. The spot must clear the target being freed and must
+ * move the magnet off where it is now; otherwise "park it" would leave everything as it was
+ * and the same instruction would come round forever.
+ */
 function findParkingSpot(
   magnetToPark: MagnetPosition,
+  spotBeingFreed: Rect,
   allMagnets: MagnetPosition[],
   waiting: MagnetPosition[],
   doorWidth: number,
@@ -90,15 +100,22 @@ function findParkingSpot(
 ): Rect {
   const { width, height } = magnetToPark.current;
   const clearance = 2;
-  const step = 6;
+  // Every second pixel, plus the far edges of the door, which a coarser grid could step over.
+  const positions = (room: number) => {
+    const list: number[] = [];
+    for (let at = 0; at <= room; at += 2) list.push(at);
+    if (room >= 0 && list.at(-1) !== room) list.push(room);
+    return list;
+  };
   let best: Rect | null = null;
   let bestTargetsCovered = Infinity;
   let bestDistance = Infinity;
-  for (let y = 0; y + height <= doorHeight; y += step) {
-    for (let x = 0; x + width <= doorWidth; x += step) {
+  for (const y of positions(doorHeight - height)) {
+    for (const x of positions(doorWidth - width)) {
       const spot = { x, y, width, height };
       const roomy = growRect(spot, clearance);
       if (blockedAreas.some((blocked) => rectsOverlap(blocked, roomy))) continue;
+      if (rectsOverlap(spot, spotBeingFreed) || rectsOverlap(spot, magnetToPark.current)) continue;
       if (allMagnets.some((other) => other.id !== magnetToPark.id && rectsOverlap(other.current, roomy))) continue;
       const targetsCovered = waiting.filter((other) => other.id !== magnetToPark.id && rectsOverlap(other.target, roomy)).length;
       const distance = distanceBetween(rectCentre(spot), rectCentre(magnetToPark.current));
