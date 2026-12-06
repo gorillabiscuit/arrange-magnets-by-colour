@@ -17,13 +17,18 @@ export interface DoorView {
  *   top-left, top-right, bottom-right, bottom-left.
  * @param longestSideInDoorPixels size of the flattened picture along its longer side.
  */
-export function doorViewFromCorners(cornersInCamera: Point[], longestSideInDoorPixels: number): DoorView {
+export function doorViewFromCorners(
+  cornersInCamera: Point[],
+  longestSideInDoorPixels: number,
+  /** Keep the door picture this size, so positions found earlier stay valid when the corners are re-aligned. */
+  keepSize?: { width: number; height: number },
+): DoorView {
   const [topLeft, topRight, bottomRight, bottomLeft] = cornersInCamera;
   const seenWidth = (distanceBetween(topLeft, topRight) + distanceBetween(bottomLeft, bottomRight)) / 2;
   const seenHeight = (distanceBetween(topLeft, bottomLeft) + distanceBetween(topRight, bottomRight)) / 2;
   const scale = longestSideInDoorPixels / Math.max(seenWidth, seenHeight);
-  const doorWidth = Math.round(seenWidth * scale);
-  const doorHeight = Math.round(seenHeight * scale);
+  const doorWidth = keepSize?.width ?? Math.round(seenWidth * scale);
+  const doorHeight = keepSize?.height ?? Math.round(seenHeight * scale);
   const doorCorners = [
     { x: 0, y: 0 },
     { x: doorWidth, y: 0 },

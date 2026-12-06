@@ -46,10 +46,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {"error": "unknown address"})
         if model is None:
             return self.reply(503, {"error": "The magnet finder is still loading its model. Try again in a few seconds."})
-        picture = Image.open(io.BytesIO(self.rfile.read(int(self.headers["Content-Length"])))).convert("RGB")
-        with one_picture_at_a_time:
-            started = time.time()
-            magnets = model.find_magnets(picture)
+        try:
+            picture = Image.open(io.BytesIO(self.rfile.read(int(self.headers["Content-Length"])))).convert("RGB")
+            with one_picture_at_a_time:
+                started = time.time()
+                magnets = model.find_magnets(picture)
+        except Exception as problem:  # reported to the page and printed here; never swallowed
+            print(f"Finding magnets failed: {problem!r}", file=sys.stderr, flush=True)
+            return self.reply(500, {"error": f"{type(problem).__name__}: {problem}"})
         self.reply(200, {"magnets": magnets, "seconds": round(time.time() - started, 1)})
 
     def reply(self, status: int, body: dict):

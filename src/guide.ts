@@ -241,7 +241,9 @@ export class Guide {
     stage.startedAt ??= observation.nowMilliseconds;
     const magnet = this.magnetById(stage.move.magnetId);
     const destinationCentre = rectCentre(stage.move.destination);
-    const whereItIsNow = this.findPutDownMagnet(magnet, destinationCentre, observation);
+    // Also look for it right on its spot: a quick move can be over before the still picture that
+    // changes are measured against was taken, and then no change would show.
+    const whereItIsNow = this.findPutDownMagnet(magnet, destinationCentre, observation) ?? this.findOnItsSpot(magnet, stage.move.destination, observation);
 
     if (whereItIsNow) {
       const offBy = subtract(rectCentre(whereItIsNow), destinationCentre);
@@ -360,6 +362,13 @@ export class Guide {
       if (!best || distanceBetween(rectCentre(match.box), nearestTo) < distanceBetween(rectCentre(best), nearestTo)) best = match.box;
     }
     return best;
+  }
+
+  /** The magnet, if its picture is on (or within a few pixels of) the given spot and no hand is over it. */
+  private findOnItsSpot(magnet: GuidedMagnet, spot: Rect, observation: Seen): Rect | null {
+    if (this.handIsNear(spot, observation)) return null;
+    const match = bestMatchWithin(this.appearances.get(magnet.id)!, observation.grey, observation.picture, growRect(spot, this.placementTolerance * 2));
+    return match && match.likeness >= LIKENESS_OF_A_MAGNET_THAT_IS_THERE ? match.box : null;
   }
 
   /** The point between thumb tip and index fingertip (where a held magnet is) of the hand nearest `nearestTo`. */

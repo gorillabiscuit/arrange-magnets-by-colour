@@ -43,7 +43,9 @@ interface SavedState {
   outlineInCamera?: Point[];
   magnets: Omit<ScannedMagnet, "cutout">[];
   /** What the magnet finder returned for the scan picture, before blocked areas and hand corrections. */
-  magnetsFoundByFinder?: FoundMagnet[];
+  magnetsFoundByFinder?: FinderMagnet[];
+  /** Finder magnets the user removed by hand, so a rebuild does not bring them back. */
+  finderMagnetIdsRemovedByHand?: string[];
 }
 
 interface SavedPicture {
@@ -98,8 +100,11 @@ function workOutAreasInsideLeftOutOutlines(): void {
   areasInsideLeftOutOutlines = rectsInsideOutlines(onTheDoor, view.doorWidth, view.doorHeight, 8);
 }
 let microphoneListener: MicrophoneListener | null = null;
+/** A magnet as the finder found it, with an id that stays the same for as long as this scan is used. */
+type FinderMagnet = FoundMagnet & { id: string };
 /** What the magnet finder returned for the current scan picture, in door coordinates. */
-let magnetsFoundByFinder: FoundMagnet[] = [];
+let magnetsFoundByFinder: FinderMagnet[] = [];
+let finderMagnetIdsRemovedByHand = new Set<string>();
 
 function saveState(): void {
   const state: SavedState = {
@@ -112,6 +117,7 @@ function saveState(): void {
     leftOutOutlinesInCamera,
     magnets: magnets.map(({ cutout: _cutout, ...rest }) => rest),
     magnetsFoundByFinder,
+    finderMagnetIdsRemovedByHand: [...finderMagnetIdsRemovedByHand],
   };
   void saveRecord("state", state);
 }
@@ -160,13 +166,21 @@ document.querySelectorAll<HTMLButtonElement>("[data-go]").forEach((button) => {
 
 async function startCamera(deviceId?: string): Promise<void> {
   (video.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop());
+  // The iPhone gives up to 1920 x 1440; asking for that much gets the most detail any camera offers.
+  const askFor = (id?: string) =>
+    navigator.mediaDevices.getUserMedia({ video: { deviceId: id ? { exact: id } : undefined, width: { ideal: 1920 }, height: { ideal: 1440 } } });
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    });
+    stream = await askFor(deviceId);
   } catch (cause) {
-    throw new Error(`The camera could not be opened (${(cause as Error).message}). Allow camera access for this page, then reload it.`, { cause });
+    const name = (cause as Error).name;
+    if (deviceId && (name === "OverconstrainedError" || name === "NotFoundError")) {
+      // The camera used last time is not there (for example the phone is not connected). Use any camera, and say so.
+      stream = await askFor();
+      showError(new Error("The camera used last time was not found, so another camera is showing. Pick the right one in the Camera list, then drag the corners back onto the door if needed."));
+    } else {
+      throw new Error(`The camera could not be opened (${(cause as Error).message}). Allow camera access for this page, then reload it.`, { cause });
+    }
   }
   video.srcObject = stream;
   await video.play();
@@ -175,6 +189,12 @@ async function startCamera(deviceId?: string): Promise<void> {
   const activeId = stream.getVideoTracks()[0].getSettings().deviceId;
   activeCameraId = activeId;
   choice.replaceChildren(...cameras.map((camera) => new Option(camera.label || "Camera", camera.deviceId, false, camera.deviceId === activeId)));
+}
+
+/** True while the camera delivers live pictures; false when its stream ended or has not started. */
+function cameraHasAPicture(): boolean {
+  const track = (video.srcObject as MediaStream | null)?.getVideoTracks()[0];
+  return video.videoWidth > 0 && !!track && track.readyState === "live";
 }
 
 function grabCameraFrame(): ImageData {
@@ -238,6 +258,8 @@ function drawCameraViewLoop(): void {
   const anOutlineIsUnfinished = leftOutOutlinesInCamera.some((outline) => outline.length === 1 || outline.length === 2);
   element<HTMLButtonElement>("to-scan").disabled = cornersInCamera.length < 4 || anOutlineIsUnfinished;
   element("clear-outline").hidden = leftOutOutlinesInCamera.length === 0;
+  element("remove-last-point").hidden = cornersInCamera.length === 0;
+  element("to-scan").textContent = scannedDoorPicture ? "Next: back to the magnets" : "Next: scan the magnets";
   element("new-outline").hidden = (leftOutOutlinesInCamera.at(-1)?.length ?? 0) < 3;
   // With no corners there is nothing to clear, so the button is not shown at all.
   element("reset-corners").hidden = cornersInCamera.length === 0;
@@ -253,7 +275,7 @@ function setUpPrompt(): string {
     return "All four corners are set. Press “Next: scan the magnets”. Or mark a part to leave out, such as the handle: click around it, point by point. You can drag any dot to move it.";
   }
   if (currentOutline.length < 3) {
-    return `Area to leave out: ${currentOutline.length} point${currentOutline.length === 1 ? "" : "s"} so far. Keep clicking around it.`;
+    return `This area to leave out has ${currentOutline.length} point${currentOutline.length === 1 ? "" : "s"}. Add ${3 - currentOutline.length} more, or press “Remove last point” (or Backspace). Next waits until then.`;
   }
   const finished = leftOutOutlinesInCamera.filter((outline) => outline.length >= 3).length;
   return `${finished} area${finished === 1 ? "" : "s"} to leave out (red). Click to add a point to the last one, press “Start another area”, or press “Next: scan the magnets”. Drag any dot to move it.`;
@@ -277,6 +299,7 @@ function fitPictureOnScreen(canvas: HTMLCanvasElement): void {
 /** Where a click landed, in the canvas's own pixels (the canvas is shown smaller than it is). */
 function pointInCanvas(canvas: HTMLCanvasElement, event: MouseEvent): Point {
   const shown = canvas.getBoundingClientRect();
+  if (shown.width === 0 || shown.height === 0) throw new Error("The picture is not showing (the window may be too narrow), so the click could not be placed.");
   // A drag can end outside the picture; the point stays on its edge.
   const x = ((event.clientX - shown.left) * canvas.width) / shown.width;
   const y = ((event.clientY - shown.top) * canvas.height) / shown.height;
@@ -313,6 +336,8 @@ function pointInCanvas(canvas: HTMLCanvasElement, event: MouseEvent): Point {
     if (dotBeingDragged) {
       dotBeingDragged = null; // a press on a dot moves it and never adds a new point
     } else {
+      // Before the camera shows a picture the canvas has a placeholder size, so a click would land in the wrong place.
+      if (video.videoWidth === 0) return;
       // The first four clicks are the corners; clicks after that add points to the last outline.
       const clicked = pointInCanvas(canvas, event);
       if (cornersInCamera.length < 4) {
@@ -325,6 +350,24 @@ function pointInCanvas(canvas: HTMLCanvasElement, event: MouseEvent): Point {
     saveState();
   });
 }
+/** Takes back the last click on the set-up picture: an outline point, or else the last corner. */
+function removeLastPoint(): void {
+  const lastOutline = leftOutOutlinesInCamera.at(-1);
+  if (lastOutline && lastOutline.length > 0) {
+    lastOutline.pop();
+    if (lastOutline.length === 0) leftOutOutlinesInCamera.pop();
+  } else {
+    cornersInCamera.pop();
+  }
+  saveState();
+}
+element("remove-last-point").addEventListener("click", removeLastPoint);
+window.addEventListener("keydown", (event) => {
+  if (currentScreen === "setup" && event.code === "Backspace" && !(event.target instanceof HTMLInputElement)) {
+    event.preventDefault();
+    removeLastPoint();
+  }
+});
 element("new-outline").addEventListener("click", () => {
   leftOutOutlinesInCamera.push([]);
   saveState();
@@ -343,6 +386,11 @@ element("clear-outline").addEventListener("click", () => {
   saveState();
 });
 element<HTMLSelectElement>("camera-choice").addEventListener("change", (event) => {
+  // Another camera sees the door from somewhere else, so the corners must be clicked again.
+  if (cornersInCamera.length > 0 && !confirm("Switch camera? The corners and left-out areas will have to be clicked again.")) {
+    (event.currentTarget as HTMLSelectElement).value = activeCameraId ?? "";
+    return;
+  }
   cornersInCamera = [];
   leftOutOutlinesInCamera = [];
   areasInsideLeftOutOutlines = [];
@@ -351,6 +399,16 @@ element<HTMLSelectElement>("camera-choice").addEventListener("change", (event) =
   void startCamera((event.currentTarget as HTMLSelectElement).value);
 });
 element("to-scan").addEventListener("click", () => {
+  if (cornersInCamera.length !== 4) throw new Error("Click the four corners of the door first.");
+  if (scannedDoorPicture) {
+    // There is a scan already, so these corners re-align the camera with the same door (for example
+    // after the phone was moved). The door keeps the scan's size, so every magnet position stays valid.
+    doorView = doorViewFromCorners(cornersInCamera, DOOR_LONGEST_SIDE_IN_PIXELS, { width: scannedDoorPicture.width, height: scannedDoorPicture.height });
+    workOutAreasInsideLeftOutOutlines();
+    showScreen("scan");
+    void fillModelChoice();
+    return;
+  }
   doorView = doorViewFromCorners(cornersInCamera, DOOR_LONGEST_SIDE_IN_PIXELS);
   workOutAreasInsideLeftOutOutlines();
   showScreen("scan");
@@ -362,8 +420,22 @@ element("to-scan").addEventListener("click", () => {
 
 
 let finderIsBusy = false;
+/** Why the last scan failed, shown on the scan screen until the next scan. */
+let scanProblem: string | null = null;
+/** Counts scans, so a result that arrives after a newer scan started is thrown away. */
+let latestScanNumber = 0;
+
+/** True when the user has fixed boxes or typed or fetched names, which a new scan would throw away. */
+function scanHasWorkInIt(): boolean {
+  return finderMagnetIdsRemovedByHand.size > 0 || magnets.some((magnet) => magnet.id.startsWith("drawn-") || !hasColourName(magnet));
+}
+
+function hasColourName(magnet: ScannedMagnet): boolean {
+  return magnet.name === `the ${colourWord(magnet.colour)} magnet`;
+}
 
 async function takeScanPicture(): Promise<void> {
+  const scanNumber = ++latestScanNumber;
   const frame = grabCameraFrame();
   scannedDoorPicture = flattenCameraFrame(frame, doorView!);
   sharpDoorPicture = flattenCameraFrame(frame, doorView!, CUTOUT_DETAIL_SCALE);
@@ -373,6 +445,8 @@ async function takeScanPicture(): Promise<void> {
 
   magnets = [];
   magnetsFoundByFinder = [];
+  finderMagnetIdsRemovedByHand = new Set();
+  scanProblem = null;
   finderIsBusy = true;
   drawScanScreen();
   try {
@@ -382,29 +456,47 @@ async function takeScanPicture(): Promise<void> {
     sharpCanvas.height = sharpDoorPicture.height;
     sharpCanvas.getContext("2d")!.putImageData(sharpDoorPicture, 0, 0);
     const { magnets: found } = await findMagnetsInPicture(sharpCanvas);
+    if (scanNumber !== latestScanNumber) return; // a newer scan has started; this result is for an old picture
     const toDoor = (value: number) => value / CUTOUT_DETAIL_SCALE;
-    magnetsFoundByFinder = found.map(({ box, outline }) => ({
+    magnetsFoundByFinder = found.map(({ box, outline }, index) => ({
+      id: `found-${scanNumber}-${index}`,
       box: { x: toDoor(box.x), y: toDoor(box.y), width: toDoor(box.width), height: toDoor(box.height) },
       outline: outline.map((point) => ({ x: toDoor(point.x), y: toDoor(point.y) })),
     }));
+  } catch (problem) {
+    if (scanNumber !== latestScanNumber) return;
+    scanProblem = "The scan did not work (see the red message at the top). Press “Take a new picture” to try again.";
+    throw problem;
   } finally {
-    finderIsBusy = false;
+    if (scanNumber === latestScanNumber) {
+      finderIsBusy = false;
+      drawScanScreen();
+    }
   }
   rebuildMagnetList();
 }
 
-/** The finder's magnets, minus any that lie mostly in a blocked area. Hand corrections start again. */
+/**
+ * The magnets to work with: the finder's magnets, minus those the user removed and those that lie
+ * mostly in a blocked area, plus the boxes the user drew. A magnet that was already in the list
+ * keeps its name and where it is now, so changing a blocked area loses no work.
+ */
 function rebuildMagnetList(): void {
   const mostlyBlocked = (box: Rect) => {
     const blockedArea = everyBlockedArea().reduce((sum, blocked) => sum + overlapArea(box, blocked), 0);
     return blockedArea > 0.5 * box.width * box.height;
   };
-  magnets = magnetsFoundByFinder.filter((found) => !mostlyBlocked(found.box)).map((found) => magnetFromBox(found.box, found.outline));
+  const already = new Map(magnets.map((magnet) => [magnet.id, magnet]));
+  const fromFinder = magnetsFoundByFinder
+    .filter((found) => !finderMagnetIdsRemovedByHand.has(found.id) && !mostlyBlocked(found.box))
+    .map((found) => already.get(found.id) ?? magnetFromBox(found.box, found.id, found.outline));
+  const drawnByHand = magnets.filter((magnet) => magnet.id.startsWith("drawn-") && !mostlyBlocked(magnet.box));
+  magnets = [...fromFinder, ...drawnByHand];
   drawScanScreen();
 }
 
 /** @param outline the magnet's exact shape when the finder gave one; its colour is measured inside it. */
-function magnetFromBox(box: Rect, outline?: Point[]): ScannedMagnet {
+function magnetFromBox(box: Rect, id: string, outline?: Point[]): ScannedMagnet {
   let colours = coloursInsideRect(scannedDoorPicture!, box);
   if (outline && outline.length >= 3) {
     const left = Math.max(0, Math.floor(box.x));
@@ -420,7 +512,7 @@ function magnetFromBox(box: Rect, outline?: Point[]): ScannedMagnet {
   }
   const colour = mainColourOf(colours);
   return {
-    id: `magnet-${nextMagnetNumber++}`,
+    id,
     name: `the ${colourWord(colour)} magnet`,
     colour,
     box,
@@ -454,10 +546,11 @@ function drawScanScreen(dragInProgress?: Rect): void {
     context.strokeRect(dragInProgress.x, dragInProgress.y, dragInProgress.width, dragInProgress.height);
   }
   element("scan-summary").textContent = finderIsBusy
-    ? "Looking for magnets with Segment Anything. This takes up to a minute…"
-    : `Found ${magnets.length} magnet${magnets.length === 1 ? "" : "s"}. Each should have exactly one yellow box.`;
+    ? "Looking for magnets. This takes about 45 seconds…"
+    : scanProblem ?? `Found ${magnets.length} magnet${magnets.length === 1 ? "" : "s"}. Each should have exactly one yellow box.`;
   element<HTMLButtonElement>("to-layout").disabled = finderIsBusy || magnets.length < 2;
   element<HTMLButtonElement>("scan-again").disabled = finderIsBusy;
+  element<HTMLButtonElement>("scan-back").disabled = finderIsBusy;
   if (!dragInProgress) {
     drawMagnetList();
     saveState();
@@ -540,13 +633,25 @@ function rectBetween(first: Point, second: Point): Rect {
       blockedAreasChanged();
       return;
     }
-    if (wasADrag) magnets.push(magnetFromBox(dragged));
-    else magnets = magnets.filter((magnet) => !rectContainsPoint(magnet.box, start));
+    if (wasADrag) {
+      magnets.push(magnetFromBox(dragged, `drawn-${nextMagnetNumber++}`));
+    } else {
+      // With boxes close together, a click removes only the smallest box under it.
+      const under = magnets.filter((magnet) => rectContainsPoint(magnet.box, start));
+      const smallest = under.sort((p, q) => p.box.width * p.box.height - q.box.width * q.box.height)[0];
+      if (smallest) {
+        if (smallest.id.startsWith("found-")) finderMagnetIdsRemovedByHand.add(smallest.id);
+        magnets = magnets.filter((magnet) => magnet !== smallest);
+      }
+    }
     drawScanScreen();
   });
 }
 
-element("scan-again").addEventListener("click", () => void takeScanPicture());
+element("scan-again").addEventListener("click", () => {
+  if (scanHasWorkInIt() && !confirm("Take a new picture? Your box fixes and the magnet names will be lost.")) return;
+  void takeScanPicture();
+});
 element("to-layout").addEventListener("click", () => showScreen("layout"));
 
 async function fillModelChoice(): Promise<void> {
@@ -561,24 +666,43 @@ async function fillModelChoice(): Promise<void> {
   }
 }
 
+let namingShouldStop = false;
+
 element("name-magnets").addEventListener("click", async () => {
   const model = element<HTMLSelectElement>("model-choice").value;
   if (!model) throw new Error("No local model to name the magnets with. Open LM Studio, start its server and load a model that can read images.");
+  // Only magnets still called by their colour: names typed or fetched earlier are kept.
+  const idsToName = magnets.filter(hasColourName).map((magnet) => magnet.id);
+  if (idsToName.length === 0) {
+    element("naming-progress").textContent = "Every magnet already has a name. Type over any name to change it.";
+    return;
+  }
   const button = element<HTMLButtonElement>("name-magnets");
+  const stop = element<HTMLButtonElement>("stop-naming");
   button.disabled = true;
+  stop.hidden = false;
+  namingShouldStop = false;
   try {
-    const toName = [...magnets];
-    for (let i = 0; i < toName.length; i++) {
-      element("naming-progress").textContent = `Naming magnet ${i + 1} of ${toName.length}…`;
-      toName[i].name = await nameMagnetFromPicture(model, toName[i].cutout.toDataURL("image/png"));
+    for (let i = 0; i < idsToName.length && !namingShouldStop; i++) {
+      // Looked up each time, so a magnet removed meanwhile is skipped and none is named in a stale list.
+      const magnet = magnets.find((candidate) => candidate.id === idsToName[i]);
+      if (!magnet) continue;
+      element("naming-progress").textContent = `Naming magnet ${i + 1} of ${idsToName.length}…`;
+      magnet.name = await nameMagnetFromPicture(model, magnet.cutout.toDataURL("image/png"));
       drawMagnetList();
       saveState();
     }
-    element("naming-progress").textContent = "All named. Fix any that are wrong.";
+    element("naming-progress").textContent = namingShouldStop
+      ? "Stopped. Press the button again to name the rest."
+      : "All named. Fix any that are wrong.";
   } finally {
     button.disabled = false;
+    stop.hidden = true;
   }
 });
+element("stop-naming").addEventListener("click", () => (namingShouldStop = true));
+element("reconnect-camera").addEventListener("click", () => void startCamera(activeCameraId));
+
 
 // ---------------------------------------------------------------- screen 3: layout
 
@@ -755,8 +879,26 @@ async function runGuide(): Promise<void> {
   let lastCheckAt = 0;
   let latest: GuideOutput | null = null;
 
+  let lastPictureAt = performance.now();
+  let saidTheCameraStopped = false;
   const drawFrame = (now: number) => {
     if (currentScreen !== "guide" || activeGuide !== guide) return;
+    if (!cameraHasAPicture()) {
+      // The camera dropped out (phone locked, moved away, disconnected). Keep waiting, and say so once.
+      element("instruction").textContent = "Waiting for the camera picture…";
+      if (!saidTheCameraStopped && now - lastPictureAt > 3000) {
+        voice.sayNow("The camera stopped. Check the phone.", now);
+        saidTheCameraStopped = true;
+        element("reconnect-camera").hidden = false;
+      }
+      requestAnimationFrame(drawFrame);
+      return;
+    }
+    lastPictureAt = now;
+    if (saidTheCameraStopped) {
+      saidTheCameraStopped = false;
+      element("reconnect-camera").hidden = true;
+    }
     const doorPicture = flattenCameraFrame(grabCameraFrame(), view);
     const hands = handTracker!.findHandsInCameraFrame(video, now).map((hand) => hand.map((point) => cameraPointToDoor(view, point)));
 
@@ -765,12 +907,13 @@ async function runGuide(): Promise<void> {
       latest = guide.step({ picture: doorPicture, hands, nowMilliseconds: now });
       // Remember every move the guide has accepted, so a reload carries on from here.
       let aMagnetMoved = false;
-      guidedMagnets.forEach((guided, i) => {
-        if (guided.current !== magnets[i].whereItIsNow) {
-          magnets[i].whereItIsNow = guided.current;
+      for (const guided of guidedMagnets) {
+        const magnet = magnets.find((candidate) => candidate.id === guided.id);
+        if (magnet && guided.current !== magnet.whereItIsNow) {
+          magnet.whereItIsNow = guided.current;
           aMagnetMoved = true;
         }
-      });
+      }
       if (aMagnetMoved) saveState();
       element("instruction").textContent = latest.instruction;
       element("progress").textContent = `${latest.placedCount} of ${magnets.length} magnets are on their spot.`;
@@ -870,7 +1013,7 @@ window.addEventListener("keydown", (event) => {
   if (currentScreen !== "guide" || event.target instanceof HTMLInputElement) return;
   if (event.code === "Space") {
     event.preventDefault();
-    activeGuide?.confirmCurrentMoveByHand();
+    if (!activeGuide?.isPausedNow) activeGuide?.confirmCurrentMoveByHand();
   } else if (event.code === "KeyM") {
     toggleMute();
   } else if (event.code === "KeyP") {
@@ -881,6 +1024,7 @@ window.addEventListener("keydown", (event) => {
 // ---------------------------------------------------------------- start
 
 element("start-over").addEventListener("click", async () => {
+  if (!confirm("Start over? This forgets the corners, the scan, the names and how far you got.")) return;
   await clearSavedSession();
   location.reload();
 });
@@ -901,13 +1045,15 @@ async function startFromSavedSession(): Promise<void> {
   const oldSingleOutline = state.outlineInCamera && state.outlineInCamera.length >= 3 ? [state.outlineInCamera] : [];
   leftOutOutlinesInCamera = state.leftOutOutlinesInCamera ?? oldSingleOutline;
   activeCameraId = state.cameraId;
-  magnetsFoundByFinder = state.magnetsFoundByFinder ?? [];
+  // Sessions saved before finder magnets had ids get ids from their order, which is stable.
+  magnetsFoundByFinder = (state.magnetsFoundByFinder ?? []).map((found, index) => ({ ...found, id: found.id ?? `found-0-${index}` }));
+  finderMagnetIdsRemovedByHand = new Set(state.finderMagnetIdsRemovedByHand ?? []);
 
   // The voice may only start after a click, so a session saved while guiding reopens one click earlier, on the layout screen.
   let screen: ScreenName = state.screen === "guide" ? "layout" : state.screen;
   if (cornersInCamera.length === 4 && pictures) {
     const asImageData = (saved: SavedPicture) => new ImageData(new Uint8ClampedArray(saved.data), saved.width, saved.height);
-    doorView = doorViewFromCorners(cornersInCamera, DOOR_LONGEST_SIDE_IN_PIXELS);
+    doorView = doorViewFromCorners(cornersInCamera, DOOR_LONGEST_SIDE_IN_PIXELS, { width: pictures.scannedDoorPicture.width, height: pictures.scannedDoorPicture.height });
     workOutAreasInsideLeftOutOutlines();
     scannedDoorPicture = asImageData(pictures.scannedDoorPicture);
     sharpDoorPicture = asImageData(pictures.sharpDoorPicture);

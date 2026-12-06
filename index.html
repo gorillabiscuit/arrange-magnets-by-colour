@@ -23,13 +23,14 @@
     <section id="screen-setup">
       <div class="side">
         <h2>Point the camera at the fridge</h2>
-        <p>Put the laptop where it sees the whole door and you can still reach the magnets without standing in front of the lens. From the side is fine.</p>
+        <p>Stand the phone where its camera sees the whole door, and where you can reach the magnets without standing in front of it. From the side is fine.</p>
         <label>Camera <select id="camera-choice"></select></label>
         <p>Then click <b>on the camera picture itself</b>, once on each corner of the area you want to fill, in this order:</p>
         <p class="order"><b>top-left</b>, <b>top-right</b>, <b>bottom-right</b>, <b>bottom-left</b>.</p>
         <p class="hint">After those four you can mark parts to leave out, such as the door handle or a panel that is not magnetic: click around each one, with as many points as you like. This is optional. Any dot can be dragged to a better place.</p>
         <div class="buttons">
-          <button id="reset-corners" class="quiet" hidden>Clear everything</button>
+          <button id="reset-corners" class="quiet" hidden>Clear corners and areas</button>
+          <button id="remove-last-point" class="quiet" hidden>Remove last point</button>
           <button id="new-outline" class="quiet" hidden>Start another area</button>
           <button id="clear-outline" class="quiet" hidden>Clear the left-out areas</button>
           <button id="to-scan" disabled>Next: scan the magnets</button>
@@ -46,7 +47,7 @@
         <h2>Check what was found</h2>
         <p id="scan-summary"></p>
         <h3>1. Blocked areas</h3>
-        <p class="hint">Places where no magnet can go: the door handle, a panel that is not magnetic. Do these first, because changing them undoes your hand corrections to the magnets.</p>
+        <p class="hint">Places where no magnet can go: the door handle, a panel that is not magnetic. Magnets inside a blocked area are taken off the list; names and fixes of the others are kept.</p>
         <h3>2. Magnets</h3>
         <p class="hint">Fix mistakes by hand. Click a box to remove it, for example one around something that is not a magnet. Drag a box around a magnet that was missed. If two magnets share one box, remove it and draw two.</p>
         <fieldset id="drag-mode">
@@ -59,11 +60,11 @@
         <h3>Names</h3>
         <p class="hint">A model on this Mac looks at each magnet once and names it. You can type over any name.</p>
         <label>Model <select id="model-choice"></select></label>
-        <div class="buttons"><button id="name-magnets" class="quiet">Name the magnets</button></div>
+        <div class="buttons"><button id="name-magnets" class="quiet">Name the unnamed magnets</button><button id="stop-naming" class="quiet" hidden>Stop naming</button></div>
         <p id="naming-progress"></p>
         <ul id="magnet-list"></ul>
         <div class="buttons">
-          <button class="quiet" data-go="setup">Back</button>
+          <button id="scan-back" class="quiet" data-go="setup">Back</button>
           <button id="to-layout" disabled>Next: choose a layout</button>
         </div>
       </div>
@@ -98,6 +99,7 @@
         <div class="buttons">
           <button class="quiet" data-go="layout">Back</button>
           <button id="confirm-by-hand">It is on its spot, next</button>
+          <button id="reconnect-camera" hidden>Reconnect camera</button>
         </div>
       </div>
       <div class="picture-column"><canvas id="guide-view"></canvas></div>

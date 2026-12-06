@@ -22,9 +22,11 @@ export async function findMagnetsInPicture(picture: HTMLCanvasElement): Promise<
   const body = await response.json().catch(() => null);
   if (!response.ok || !body) {
     const reason = body?.error ?? `status ${response.status}`;
-    throw new Error(response.status === 502 || response.status === 504
-      ? "The magnet finder is not running. Start the app with `pnpm --dir ~/Code/magnet-gradient dev`, which starts it too."
-      : `The magnet finder failed: ${reason}`);
+    throw new Error(
+      response.status === 502 || response.status === 504
+        ? "The magnet finder is not running, or it stopped while working. Start the app with `pnpm --dir ~/Code/magnet-gradient dev`, which starts it too, and look in that terminal for its message."
+        : `The magnet finder failed: ${reason}`,
+    );
   }
   return {
     seconds: body.seconds,

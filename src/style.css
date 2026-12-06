@@ -59,3 +59,11 @@ fieldset input[type="radio"] { flex: none; }
 button[hidden] { display: none; }
 .picture-column { min-width: 0; }
 .guide-controls { margin: 0 0 14px; }
+
+/* Narrow windows: the instructions go above the picture instead of squeezing it to nothing. */
+@media (max-width: 900px) {
+  header { flex-wrap: wrap; gap: 10px 20px; }
+  #steps { flex-wrap: wrap; }
+  section { grid-template-columns: 1fr; padding: 16px; }
+  .layout-choice { width: 100%; }
+}

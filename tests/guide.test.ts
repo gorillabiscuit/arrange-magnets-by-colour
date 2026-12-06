@@ -207,6 +207,15 @@ describe("the guide", () => {
       expect(session.look(2).instruction).toMatch(/^Yes\./);
     });
 
+    it("notices a magnet moved to its spot faster than one check", () => {
+      const session = new Session();
+      session.look();
+      // Lifted and put on its spot between two camera pictures.
+      session.onTheDoor.set("paris", at(300, 100));
+      expect(session.look(4).instruction).toMatch(/Pick up Rome|^Yes\./);
+      expect(session.look().placedCount).toBe(2);
+    });
+
     it("follows a plain one-colour magnet too", () => {
       const session = new Session(() => {}, { paris: { pattern: 1, plainColour: [200, 30, 30] } });
       session.look();
