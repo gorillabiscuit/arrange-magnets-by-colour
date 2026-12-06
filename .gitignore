@@ -1,0 +1,7 @@
+node_modules
+dist
+__pycache__
+.pytest_cache
+# Downloaded by scripts/fetch-models.sh
+public/vosk
+public/mediapipe

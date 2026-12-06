@@ -1,0 +1,61 @@
+:root {
+  color-scheme: dark;
+  --page: #16181c;
+  --panel: #1f2228;
+  --line: #343943;
+  --text: #e9ebef;
+  --soft: #a3a9b5;
+  --accent: #f2c744;
+  --go: #58c98b;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); line-height: 1.45; }
+header { display: flex; align-items: baseline; gap: 32px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 17px; margin: 0; font-weight: 600; }
+h2 { font-size: 20px; margin: 0 0 8px; }
+h3 { font-size: 15px; margin: 20px 0 4px; }
+#steps { display: flex; gap: 20px; list-style: none; margin: 0; padding: 0; color: var(--soft); font-size: 14px; }
+#steps li.current { color: var(--accent); font-weight: 600; }
+#error { margin: 0; padding: 12px 24px; background: #5c1f1f; color: #ffd9d9; white-space: pre-wrap; }
+section { display: grid; grid-template-columns: 340px 1fr; gap: 24px; padding: 24px; align-items: start; }
+section[hidden] { display: none; }
+.side { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.side p { margin: 8px 0; }
+.hint, #progress, #naming-progress { color: var(--soft); font-size: 14px; }
+.order { font-size: 15px; }
+label { display: flex; align-items: center; gap: 10px; margin: 10px 0; font-size: 14px; color: var(--soft); }
+select, input[type="text"] { flex: 1; min-width: 0; background: var(--page); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+input[type="range"] { flex: 1; }
+.buttons { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+button { font: inherit; font-weight: 600; padding: 9px 14px; border-radius: 7px; border: 1px solid transparent; background: var(--accent); color: #1b1600; cursor: pointer; }
+button.quiet { background: transparent; color: var(--text); border-color: var(--line); }
+button:disabled { opacity: 0.4; cursor: default; }
+canvas { display: block; max-width: 100%; border-radius: 10px; background: #000; }
+#camera-view, #scan-view { cursor: crosshair; }
+#magnet-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 34vh; overflow: auto; }
+#magnet-list li { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+#magnet-list canvas { width: 40px; height: 40px; object-fit: contain; border-radius: 4px; background: transparent; flex: none; }
+#layout-choices { display: flex; gap: 20px; flex-wrap: wrap; }
+.layout-choice { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 12px; width: 520px; max-width: 100%; cursor: pointer; text-align: left; color: var(--text); font-weight: 400; }
+.layout-choice.chosen { border-color: var(--go); }
+.layout-choice canvas { width: 100%; border-radius: 6px; }
+.layout-choice b { display: block; margin-top: 8px; }
+.layout-choice span { color: var(--soft); font-size: 14px; }
+#instruction { font-size: 30px; line-height: 1.2; font-weight: 650; margin: 0 0 10px; }
+#restored-note { color: var(--soft); font-size: 14px; margin-left: auto; }
+#start-over { margin-left: auto; padding: 5px 10px; font-size: 14px; }
+#restored-note:not([hidden]) + #start-over { margin-left: 0; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; padding: 6px 12px; }
+legend { color: var(--soft); font-size: 14px; padding: 0 6px; }
+fieldset label { margin: 6px 0; color: var(--text); }
+fieldset input[type="radio"] { flex: none; }
+#command-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 14px; color: var(--soft); }
+#command-list b { color: var(--text); font-weight: 600; }
+.layout-pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.layout-pictures figure { margin: 0; }
+.layout-pictures figcaption { color: var(--soft); font-size: 13px; margin-top: 4px; }
+.prompt { min-height: 3.6em; margin: 0 0 10px; padding: 10px 14px; border-radius: 8px; background: var(--accent); color: #1b1600; font-size: 18px; font-weight: 650; }
+button[hidden] { display: none; }
+.picture-column { min-width: 0; }
+.guide-controls { margin: 0 0 14px; }

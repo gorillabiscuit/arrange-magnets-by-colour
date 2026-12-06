@@ -1,0 +1,248 @@
+import { describe, expect, it } from "vitest";
+import { Rect } from "../src/geometry";
+import { Guide, GuidedMagnet, GuideOutput } from "../src/guide";
+import { DOOR_HEIGHT, DOOR_WIDTH, drawDoor, Hand, handPointsOver, PictureMagnet } from "./door_pictures";
+
+const at = (x: number, y: number): Rect => ({ x, y, width: 40, height: 40 });
+
+/** Three magnets: Paris and Rome still have to move to free spots; Oslo is already where it belongs. */
+function threeMagnets(): GuidedMagnet[] {
+  return [
+    { id: "paris", name: "Paris", colourName: "red", current: at(20, 20), target: at(300, 100), scannedAt: at(20, 20) },
+    { id: "rome", name: "Rome", colourName: "blue", current: at(20, 500), target: at(300, 300), scannedAt: at(20, 500) },
+    { id: "oslo", name: "Oslo", colourName: "green", current: at(200, 500), target: at(200, 500), scannedAt: at(200, 500) },
+  ];
+}
+
+const LOOKS: Record<string, PictureMagnet> = {
+  paris: { pattern: 1 },
+  rome: { pattern: 2 },
+  oslo: { pattern: 3 },
+};
+
+/** Drives a guide the way the page does: a few camera pictures per second. */
+class Session {
+  readonly magnets = threeMagnets();
+  readonly guide: Guide;
+  /** Where the magnets physically are. Leave one out to "hold it in your hand". */
+  onTheDoor: Map<string, Rect>;
+  /** Hands in view, drawn on the picture and reported by the hand tracker. */
+  hands: Hand[] = [];
+  /** The camera's exposure: 1 is as at the scan, 1.2 is a fifth brighter. */
+  exposure = 1;
+  readonly looks: Record<string, PictureMagnet> = { ...LOOKS };
+  private clock = 0;
+
+  /** @param changeLayout adjusts the magnets before the guide starts planning. */
+  constructor(changeLayout: (magnets: GuidedMagnet[]) => void = () => {}, looks: Record<string, PictureMagnet> = {}) {
+    changeLayout(this.magnets); // may add magnets and their looks, so the looks are copied after
+    Object.assign(this.looks, looks);
+    this.onTheDoor = new Map(this.magnets.map((magnet) => [magnet.id, magnet.current]));
+    this.guide = new Guide(this.magnets, DOOR_WIDTH, DOOR_HEIGHT, this.picture());
+  }
+
+  picture(): ImageData {
+    const placed = [...this.onTheDoor].map(([id, rect]) => ({ look: this.looks[id], at: rect }));
+    return drawDoor(placed, { exposure: this.exposure, hands: this.hands });
+  }
+
+  look(times = 3): GuideOutput {
+    let output!: GuideOutput;
+    for (let i = 0; i < times; i++) {
+      this.clock += 200;
+      const hands = this.hands.map((hand) => handPointsOver(hand.covers));
+      output = this.guide.step({ picture: this.picture(), hands, nowMilliseconds: this.clock });
+    }
+    return output;
+  }
+}
+
+describe("the guide", () => {
+  it("suggests a magnet, says where it goes once lifted, and says yes when it is put on its spot", () => {
+    const session = new Session();
+    expect(session.look().instruction).toBe("Pick up Paris, top left.");
+    session.onTheDoor.delete("paris");
+    expect(session.look().instruction).toBe("Paris goes top right.");
+    session.onTheDoor.set("paris", at(300, 100));
+    expect(session.look(2).instruction).toMatch(/^Yes\. Pick up Rome/); // believed on the second look in a row
+    expect(session.look().placedCount).toBe(2);
+  });
+
+  it("corrects a magnet that is put down beside its spot", () => {
+    const session = new Session();
+    session.look();
+    session.onTheDoor.delete("paris");
+    session.look();
+    session.onTheDoor.set("paris", at(340, 100)); // 40 pixels too far right
+    expect(session.look().instruction).toBe("Not quite. Move it left.");
+  });
+
+  it("goes along when the user lifts a different magnet that still has to move", () => {
+    const session = new Session();
+    expect(session.look().instruction).toMatch(/Paris/);
+    session.onTheDoor.delete("rome");
+    const output = session.look();
+    expect(output.instruction).toMatch(/^Rome goes /);
+    expect(output.putDownAt).toEqual(at(300, 300));
+  });
+
+  it("asks for a magnet that is already in place to be put back, then carries on", () => {
+    const session = new Session();
+    session.look();
+    session.onTheDoor.delete("oslo");
+    expect(session.look().instruction).toBe("Oslo is already in place. Put it back.");
+    session.onTheDoor.set("oslo", at(200, 500));
+    expect(session.look().instruction).toMatch(/^Pick up /);
+  });
+
+  it("asks for a magnet whose spot is still taken to be put back for now", () => {
+    // Rome's spot is where Paris sits now.
+    const session = new Session((magnets) => (magnets[1].target = at(20, 20)));
+    session.look();
+    session.onTheDoor.delete("rome");
+    expect(session.look().instruction).toBe("The spot for Rome is still taken. Put it back for now.");
+  });
+
+  describe("spoken commands", () => {
+    it("'done' accepts the current magnet and moves on", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("done");
+      const output = session.look(1);
+      expect(output.instruction).toMatch(/Rome/);
+      expect(output.placedCount).toBe(2);
+    });
+
+    it("'skip' suggests a different magnet", () => {
+      const session = new Session();
+      expect(session.look().magnetId).toBe("paris");
+      session.guide.hearCommand("skip");
+      expect(session.look(1).magnetId).toBe("rome");
+    });
+
+    it("'how many left' answers once with the number still to place", () => {
+      const session = new Session();
+      session.guide.hearCommand("how_many_left");
+      expect(session.look(1).reply).toBe("2 to go.");
+      expect(session.look(1).reply).toBeNull();
+    });
+
+    it("'which one' and 'where' describe the magnet and its spot in words", () => {
+      const session = new Session();
+      session.guide.hearCommand("which_one");
+      expect(session.look(1).reply).toBe("Paris. It is red, top left.");
+      session.guide.hearCommand("where");
+      expect(session.look(1).reply).toBe("It goes top right.");
+    });
+
+    it("names a nearby magnet as a landmark when there is one", () => {
+      const session = new Session((magnets) => (magnets[0].target = at(200, 420))); // just above Oslo
+      session.guide.hearCommand("where");
+      expect(session.look(1).reply).toBe("It goes bottom centre, above Oslo.");
+    });
+
+    it("'repeat' says the current instruction again", () => {
+      const session = new Session();
+      session.guide.hearCommand("repeat");
+      expect(session.look(1).reply).toBe("Pick up Paris, top left.");
+    });
+
+    it("'pause' stops it reacting until 'continue'", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("pause");
+      session.onTheDoor.delete("paris");
+      expect(session.look().instruction).toBe("Paused.");
+      session.guide.hearCommand("continue");
+      expect(session.look().instruction).toBe("Paris goes top right.");
+    });
+
+    it("'undo' goes back to the magnet that was just accepted", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("done"); // Paris accepted without being moved
+      session.look(1);
+      session.guide.hearCommand("undo");
+      const output = session.look(1);
+      expect(output.reply).toBe("Back to Paris.");
+      expect(output.magnetId).toBe("paris");
+    });
+  });
+
+  it("never speaks a sentence that is itself a command, so it cannot command itself", async () => {
+    const { commandFromHeardText } = await import("../src/voice_commands");
+    const session = new Session();
+    const spoken: string[] = [];
+    const record = (output: GuideOutput) => spoken.push(output.instruction, ...(output.reply ? [output.reply] : []));
+    for (const command of ["how_many_left", "which_one", "where", "repeat", "pause", "continue", "skip", "undo", "done", "done", "done"] as const) {
+      session.guide.hearCommand(command);
+      record(session.look(1));
+    }
+    expect(spoken.some((sentence) => sentence.startsWith("Finished"))).toBe(true);
+    for (const sentence of spoken) expect(commandFromHeardText(sentence.replace(/[.,]/g, ""))).toBeNull();
+  });
+
+  describe("seeing the door", () => {
+    it("is not fooled when the camera brightens the whole picture", () => {
+      const session = new Session();
+      session.look();
+      session.exposure = 1.25;
+      expect(session.look(4).instruction).toBe("Pick up Paris, top left.");
+    });
+
+    it("does not count a magnet as lifted while a hand covers it", () => {
+      const session = new Session();
+      session.look();
+      session.hands = [{ covers: { x: 10, y: 10, width: 60, height: 60 } }];
+      expect(session.look(4).instruction).toBe("Pick up Paris, top left.");
+    });
+
+    it("finds a magnet put down right against another magnet", () => {
+      // Paris's spot touches Oslo's left side.
+      const session = new Session((magnets) => (magnets[0].target = at(160, 500)));
+      session.look();
+      session.onTheDoor.delete("paris");
+      session.look();
+      session.onTheDoor.set("paris", at(160, 500));
+      expect(session.look(2).instruction).toMatch(/^Yes\./);
+    });
+
+    it("follows a plain one-colour magnet too", () => {
+      const session = new Session(() => {}, { paris: { pattern: 1, plainColour: [200, 30, 30] } });
+      session.look();
+      session.onTheDoor.delete("paris");
+      expect(session.look().instruction).toBe("Paris goes top right.");
+      session.onTheDoor.set("paris", at(300, 100));
+      expect(session.look(2).instruction).toMatch(/^Yes\./);
+    });
+
+    it("works on a door covered edge to edge with magnets", () => {
+      // Paris and Rome swap places in the middle of a crowd of other magnets.
+      const crowd: Record<string, PictureMagnet> = {};
+      const session = new Session((magnets) => {
+        magnets[0].current = magnets[0].scannedAt = at(120, 200);
+        magnets[0].target = at(160, 280);
+        magnets[1].current = magnets[1].scannedAt = at(240, 200);
+        magnets[1].target = at(240, 200);
+        for (let row = 0; row < 6; row++) {
+          for (let column = 0; column < 8; column++) {
+            const spot = { x: 40 + column * 42, y: 120 + row * 42, width: 40, height: 40 };
+            const clashes = [at(120, 200), at(240, 200), at(160, 280), at(200, 500)].some(
+              (taken) => Math.abs(taken.x - spot.x) < 40 && Math.abs(taken.y - spot.y) < 40,
+            );
+            if (clashes) continue;
+            const id = `crowd-${row}-${column}`;
+            crowd[id] = { pattern: 100 + row * 8 + column };
+            magnets.push({ id, name: id, colourName: "grey", current: spot, target: spot, scannedAt: spot });
+          }
+        }
+      }, crowd);
+      session.look();
+      expect(session.look().instruction).toBe("Pick up Paris, in the middle.");
+      session.onTheDoor.delete("paris");
+      expect(session.look().instruction).toMatch(/^Paris goes /);
+      session.onTheDoor.set("paris", at(160, 280));
+      expect(session.look(2).instruction).toMatch(/^Yes\./);
+    });
+  });
+});
