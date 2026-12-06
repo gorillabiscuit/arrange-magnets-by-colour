@@ -27,6 +27,11 @@ export interface Observation {
 export interface GuideOutput {
   /** The standing instruction: shown on screen and spoken when it changes. */
   instruction: string;
+  /**
+   * True for short steering while a magnet is carried ("Left.", "There. Let go."). These may be
+   * said again after a few seconds; any other instruction is said once.
+   */
+  isDirection: boolean;
   /** A one-off answer to a spoken command, to be spoken straight away. */
   reply: string | null;
   /** Outline this: the magnet to pick up. */
@@ -142,6 +147,8 @@ export class Guide {
     const magnetInPlay = this.magnetById(stage.name === "lifted_magnet_must_go_back" ? stage.liftedMagnetId : stage.move.magnetId);
     switch (command) {
       case "done":
+        // Said before anything was picked up, "done" still counts; saying so out loud lets a mistaken "done" be undone.
+        if (stage.name === "waiting_for_pick_up") this.replyWaitingToBeSpoken = `OK, ${magnetInPlay.name} counted as on its spot.`;
         this.confirmCurrentMoveByHand();
         break;
       case "skip":
@@ -170,7 +177,8 @@ export class Guide {
         } else {
           this.checksInARow.clear();
           this.stage = { name: "carrying", move: this.lastAcceptedMove, startedAt: null };
-          this.replyWaitingToBeSpoken = `Back to ${this.magnetById(this.lastAcceptedMove.magnetId).name}.`;
+          const backTo = this.lastAcceptedMove;
+          this.replyWaitingToBeSpoken = `Back to ${this.magnetById(backTo.magnetId).name}. It goes ${this.spotInWords(backTo.destination, backTo.magnetId)}.`;
           this.lastAcceptedMove = null;
         }
         break;
@@ -244,8 +252,9 @@ export class Guide {
         this.stage = this.stageForNextMove();
         return this.output(`Yes. ${this.standingInstruction()}`);
       }
-      if (isOnTheSpot) return this.output("Hold on.");
-      return this.output(`Not quite. Move it ${this.directionWords(offBy)}.`);
+      // "Hold on" could be heard as "keep holding it"; this only says the camera is looking.
+      if (isOnTheSpot) return this.output("Checking.", true);
+      return this.output(`Not quite. Move it ${this.directionWords(offBy)}.`, true);
     }
     this.checksInARow.delete("on_the_spot");
 
@@ -253,8 +262,8 @@ export class Guide {
     const pinchPoint = this.pinchPointNearest(destinationCentre, observation);
     if (!pinchPoint || stillSayingWhereItGoes) return this.output(null);
     const offBy = subtract(pinchPoint, destinationCentre);
-    if (Math.hypot(offBy.x, offBy.y) <= this.placementTolerance * 1.5) return this.output("There. Let go.");
-    return this.output(capitalise(this.directionWords(offBy)) + ".");
+    if (Math.hypot(offBy.x, offBy.y) <= this.placementTolerance * 1.5) return this.output("There. Let go.", true);
+    return this.output(capitalise(this.directionWords(offBy)) + ".", true);
   }
 
   /** The sentence that describes the current stage when nothing more specific is going on. */
@@ -264,32 +273,33 @@ export class Guide {
     if (stage.name === "lifted_magnet_must_go_back") {
       const lifted = this.magnetById(stage.liftedMagnetId);
       return stage.why === "already_in_place"
-        ? `${capitalise(lifted.name)} is already in place. Put it back.`
-        : `The spot for ${lifted.name} is still taken. Put it back for now.`;
+        ? `${capitalise(lifted.name)} is already in place. Put it back, ${this.placeInWords(rectCentre(lifted.current))}.`
+        : `The spot for ${lifted.name} is still taken. Put it back for now, ${this.placeInWords(rectCentre(lifted.current))}.`;
     }
     const magnet = this.magnetById(stage.move.magnetId);
     if (stage.name === "carrying") {
       const spot = this.spotInWords(stage.move.destination, magnet.id);
-      return stage.move.kind === "park" ? `Park ${magnet.name} ${spot}.` : `${capitalise(magnet.name)} goes ${spot}.`;
+      return stage.move.kind === "park" ? `Move ${magnet.name} out of the way, to the ${spot}.` : `${capitalise(magnet.name)} goes ${spot}.`;
     }
     const where = this.placeInWords(rectCentre(magnet.current));
-    return stage.move.kind === "park" ? `${capitalise(magnet.name)} is in the way. Pick it up, ${where}.` : `Pick up ${magnet.name}, ${where}.`;
+    return stage.move.kind === "park" ? `${capitalise(magnet.name)} is in the way. Pick it up first, ${where}.` : `Pick up ${magnet.name}, ${where}.`;
   }
 
-  private output(instructionForNow: string | null): GuideOutput {
+  private output(instructionForNow: string | null, isDirection = false): GuideOutput {
     const reply = this.replyWaitingToBeSpoken;
     this.replyWaitingToBeSpoken = null;
     const instruction = instructionForNow ?? this.standingInstruction();
     const stage = this.stage;
     if (stage.name === "finished" || this.isPaused) {
-      return { instruction, reply, pickUpFrom: null, putDownAt: null, magnetId: null, finished: stage.name === "finished", placedCount: this.placedCount() };
+      return { instruction, isDirection, reply, pickUpFrom: null, putDownAt: null, magnetId: null, finished: stage.name === "finished", placedCount: this.placedCount() };
     }
     if (stage.name === "lifted_magnet_must_go_back") {
       const lifted = this.magnetById(stage.liftedMagnetId);
-      return { instruction, reply, pickUpFrom: null, putDownAt: lifted.current, magnetId: lifted.id, finished: false, placedCount: this.placedCount() };
+      return { instruction, isDirection, reply, pickUpFrom: null, putDownAt: lifted.current, magnetId: lifted.id, finished: false, placedCount: this.placedCount() };
     }
     return {
       instruction,
+      isDirection,
       reply,
       pickUpFrom: stage.name === "waiting_for_pick_up" ? this.magnetById(stage.move.magnetId).current : null,
       putDownAt: stage.move.destination,
@@ -390,14 +400,23 @@ export class Guide {
     const centre = rectCentre(magnet.current);
     const landmark = this.nearestOtherMagnet(centre, magnet.id);
     const nextTo = landmark ? `, ${this.sideInWords(centre, landmark)} ${landmark.name}` : "";
-    return `${capitalise(magnet.name)}. It is ${magnet.colourName}, ${this.placeInWords(centre)}${nextTo}.`;
+    // "The red magnet. It is red" says the colour twice; the colour is only added when the name lacks it.
+    const colour = magnet.name.toLowerCase().includes(magnet.colourName) ? "" : `It is ${magnet.colourName}, `;
+    return `${capitalise(magnet.name)}. ${colour ? colour : "It is "}${this.placeInWords(centre)}${nextTo}.`;
   }
 
   /** The closest magnet to a point, if one is close enough to be a useful landmark. */
+  /**
+   * The closest magnet to a point that can serve as a landmark. Only a magnet whose name no
+   * other magnet shares is used: "left of the blue magnet" means nothing when there are ten.
+   */
   private nearestOtherMagnet(point: Point, exceptMagnetId: string): GuidedMagnet | null {
+    const timesEachNameIsUsed = new Map<string, number>();
+    for (const magnet of this.magnets) timesEachNameIsUsed.set(magnet.name.toLowerCase(), (timesEachNameIsUsed.get(magnet.name.toLowerCase()) ?? 0) + 1);
     let nearest: GuidedMagnet | null = null;
     for (const other of this.magnets) {
       if (other.id === exceptMagnetId) continue;
+      if (timesEachNameIsUsed.get(other.name.toLowerCase())! > 1) continue;
       if (!nearest || distanceBetween(rectCentre(other.current), point) < distanceBetween(rectCentre(nearest.current), point)) nearest = other;
     }
     const closeEnough = Math.max(this.doorWidth, this.doorHeight) * 0.35;

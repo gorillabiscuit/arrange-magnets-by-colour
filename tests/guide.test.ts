@@ -90,7 +90,7 @@ describe("the guide", () => {
     const session = new Session();
     session.look();
     session.onTheDoor.delete("oslo");
-    expect(session.look().instruction).toBe("Oslo is already in place. Put it back.");
+    expect(session.look().instruction).toBe("Oslo is already in place. Put it back, bottom centre.");
     session.onTheDoor.set("oslo", at(200, 500));
     expect(session.look().instruction).toMatch(/^Pick up /);
   });
@@ -100,7 +100,7 @@ describe("the guide", () => {
     const session = new Session((magnets) => (magnets[1].target = at(20, 20)));
     session.look();
     session.onTheDoor.delete("rome");
-    expect(session.look().instruction).toBe("The spot for Rome is still taken. Put it back for now.");
+    expect(session.look().instruction).toBe("The spot for Rome is still taken. Put it back for now, bottom left.");
   });
 
   describe("spoken commands", () => {
@@ -164,7 +164,7 @@ describe("the guide", () => {
       session.look(1);
       session.guide.hearCommand("undo");
       const output = session.look(1);
-      expect(output.reply).toBe("Back to Paris.");
+      expect(output.reply).toBe("Back to Paris. It goes top right.");
       expect(output.magnetId).toBe("paris");
     });
   });
@@ -243,6 +243,38 @@ describe("the guide", () => {
       expect(session.look().instruction).toMatch(/^Paris goes /);
       session.onTheDoor.set("paris", at(160, 280));
       expect(session.look(2).instruction).toMatch(/^Yes\./);
+    });
+  });
+
+  describe("spoken wording for someone not looking at the screen", () => {
+    it("says out loud when 'done' counts a magnet that was never picked up", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("done");
+      expect(session.look(1).reply).toBe("OK, Paris counted as on its spot.");
+    });
+
+    it("never uses a magnet as a landmark when another magnet has the same name", () => {
+      // Paris's spot is just above Oslo, but there are two magnets called Oslo.
+      const session = new Session((magnets) => {
+        magnets[0].target = at(200, 420);
+        magnets[1].name = "Oslo";
+      });
+      session.guide.hearCommand("where");
+      expect(session.look(1).reply).toBe("It goes bottom centre.");
+    });
+
+    it("marks short steering directions, so the voice may repeat those but nothing else", () => {
+      const session = new Session();
+      session.look();
+      session.onTheDoor.delete("paris");
+      session.look();
+      session.onTheDoor.set("paris", at(340, 100)); // beside its spot
+      const steering = session.look();
+      expect(steering.instruction).toBe("Not quite. Move it left.");
+      expect(steering.isDirection).toBe(true);
+      session.onTheDoor.set("paris", at(300, 100));
+      expect(session.look(2).isDirection).toBe(false); // "Yes. Pick up …" is a new standing instruction
     });
   });
 });

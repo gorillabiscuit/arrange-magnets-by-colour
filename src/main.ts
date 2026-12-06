@@ -18,8 +18,6 @@ const DOOR_LONGEST_SIDE_IN_PIXELS = 640;
 const CUTOUT_DETAIL_SCALE = 3;
 const GAP_BETWEEN_MAGNETS_IN_DOOR_PIXELS = 8;
 const MILLISECONDS_BETWEEN_GUIDE_CHECKS = 200;
-/** A standing instruction is said again after this long, as a reminder; any new instruction is said at once. */
-const REPEAT_SPOKEN_INSTRUCTION_AFTER_MILLISECONDS = 30000;
 
 interface ScannedMagnet {
   id: string;
@@ -722,7 +720,7 @@ async function runGuide(): Promise<void> {
   }));
   const guide = new Guide(guidedMagnets, view.doorWidth, view.doorHeight, scannedDoorPicture!, everyBlockedArea());
   activeGuide = guide;
-  const voice = new Voice(REPEAT_SPOKEN_INSTRUCTION_AFTER_MILLISECONDS);
+  const voice = new Voice();
   activeVoice = voice;
   voice.setMuted(voiceIsMutedByChoice());
   showGuideControls();
@@ -777,7 +775,7 @@ async function runGuide(): Promise<void> {
       element("instruction").textContent = latest.instruction;
       element("progress").textContent = `${latest.placedCount} of ${magnets.length} magnets are on their spot.`;
       if (latest.reply) voice.sayNow(latest.reply, now);
-      if (!guide.isPausedNow) voice.say(latest.instruction, now);
+      if (!guide.isPausedNow) voice.say(latest.instruction, now, latest.isDirection);
       showGuideControls();
     }
 
