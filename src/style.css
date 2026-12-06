@@ -36,13 +36,23 @@ canvas { display: block; max-width: 100%; border-radius: 10px; background: #000;
 #magnet-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 34vh; overflow: auto; }
 #magnet-list li { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
 #magnet-list canvas { width: 40px; height: 40px; object-fit: contain; border-radius: 4px; background: transparent; flex: none; }
-#layout-choices { display: flex; gap: 20px; flex-wrap: wrap; }
-.layout-choice { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 12px; width: 520px; max-width: 100%; cursor: pointer; text-align: left; color: var(--text); font-weight: 400; }
+#layout-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+.layout-choice { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 12px; width: 100%; cursor: pointer; text-align: left; color: var(--text); font-weight: 400; }
 .layout-choice.chosen { border-color: var(--go); }
 .layout-choice canvas { width: 100%; border-radius: 6px; }
 .layout-choice b { display: block; margin-top: 8px; }
-.layout-choice span { color: var(--soft); font-size: 14px; }
-#instruction { font-size: 30px; line-height: 1.2; font-weight: 650; margin: 0 0 10px; }
+.layout-choice span { color: var(--soft); font-size: 14px; display: block; }
+.layout-choice .work { color: var(--text); margin-top: 4px; }
+#instruction { font-size: clamp(30px, 4.2vw, 56px); line-height: 1.15; font-weight: 700; margin: 0 0 8px; }
+.guide-band { grid-column: 1 / -1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px; }
+.guide-band #progress { font-size: 18px; color: var(--soft); margin: 0; }
+details summary { cursor: pointer; color: var(--soft); font-size: 14px; margin-top: 10px; }
+.finished { grid-column: 1 / -1; background: var(--panel); border: 1px solid var(--go); border-radius: 10px; padding: 18px 22px; }
+.finished[hidden] { display: none; }
+.before-after { display: flex; gap: 20px; flex-wrap: wrap; }
+.before-after figure { margin: 0; flex: 1 1 260px; }
+.before-after canvas { width: 100%; height: auto; max-height: none; }
+.before-after figcaption { color: var(--soft); margin-top: 4px; }
 #restored-note { color: var(--soft); font-size: 14px; margin-left: auto; }
 #start-over { margin-left: auto; padding: 5px 10px; font-size: 14px; }
 #restored-note:not([hidden]) + #start-over { margin-left: 0; }

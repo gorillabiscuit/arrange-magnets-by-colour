@@ -142,10 +142,14 @@ function showScreen(name: ScreenName): void {
   element("error").hidden = true;
   for (const screen of ["setup", "scan", "layout", "guide"] as ScreenName[]) {
     element(`screen-${screen}`).hidden = screen !== name;
-    document.querySelector(`#steps [data-step="${screen}"]`)!.classList.toggle("current", screen === name);
+    const step = document.querySelector(`#steps [data-step="${screen}"]`)!;
+    step.classList.toggle("current", screen === name);
+    if (screen === name) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
   }
   if (name !== "guide") {
     window.speechSynthesis?.cancel();
+    stopAirPodsControls();
     microphoneListener?.stop();
     microphoneListener = null;
   }
@@ -563,6 +567,7 @@ function drawMagnetList(): void {
       const row = document.createElement("li");
       const nameInput = document.createElement("input");
       nameInput.type = "text";
+      nameInput.setAttribute("aria-label", `Name of magnet ${magnets.indexOf(magnet) + 1}`);
       nameInput.value = magnet.name;
       nameInput.addEventListener("input", () => {
         magnet.name = nameInput.value;
@@ -656,15 +661,22 @@ element("to-layout").addEventListener("click", () => showScreen("layout"));
 
 async function fillModelChoice(): Promise<void> {
   const choice = element<HTMLSelectElement>("model-choice");
+  const nameButton = element<HTMLButtonElement>("name-magnets");
   try {
     const models = await listLocalModels();
     choice.replaceChildren(...models.map((model) => new Option(model, model)));
-    element("naming-progress").textContent = "";
+    nameButton.disabled = models.length === 0;
+    element("check-models").hidden = models.length > 0;
+    element("naming-progress").textContent =
+      models.length > 0 ? "The voice uses these names. Without them it says “the blue magnet”, and you may have ten." : "LM Studio has no model loaded. Load one that can read pictures, then press “Check again”.";
   } catch (problem) {
     choice.replaceChildren();
-    element("naming-progress").textContent = `${(problem as Error).message} Until then magnets are called by their colour.`;
+    nameButton.disabled = true;
+    element("check-models").hidden = false;
+    element("naming-progress").textContent = `${(problem as Error).message} Then press “Check again”. Until then magnets are called by their colour.`;
   }
 }
+element("check-models").addEventListener("click", () => void fillModelChoice());
 
 let namingShouldStop = false;
 
@@ -743,6 +755,10 @@ function drawLayoutChoices(): void {
       return card;
     }
     explanation.textContent = description;
+    const work = document.createElement("span");
+    work.className = "work";
+    const toMove = magnets.filter((magnet) => distanceBetween(rectCentre(magnet.whereItIsNow), rectCentre(targets.get(magnet.id)!)) > placementToleranceForDoor()).length;
+    work.textContent = `${toMove} of ${magnets.length} magnets need to move.`;
     const preview = document.createElement("canvas");
     preview.width = doorWidth;
     preview.height = doorHeight;
@@ -757,9 +773,13 @@ function drawLayoutChoices(): void {
     const pictures = document.createElement("div");
     pictures.className = "layout-pictures";
     pictures.append(captioned(gradientPicture(targets), "The gradient"), captioned(preview, "With your magnets"));
-    card.append(pictures, heading, explanation);
+    card.append(pictures, heading, explanation, work);
+    card.setAttribute("aria-pressed", "false");
     card.addEventListener("click", () => {
-      cards.forEach((other) => other.classList.toggle("chosen", other === card));
+      cards.forEach((other) => {
+        other.classList.toggle("chosen", other === card);
+        other.setAttribute("aria-pressed", String(other === card));
+      });
       chosenTargets = targets;
       chosenStyle = style;
       element<HTMLButtonElement>("to-guide").disabled = false;
@@ -768,12 +788,18 @@ function drawLayoutChoices(): void {
     // A layout chosen earlier (also before a page reload) stays chosen.
     if (style === chosenStyle) {
       card.classList.add("chosen");
+      card.setAttribute("aria-pressed", "true");
       chosenTargets = targets;
     }
     return card;
   });
   element<HTMLButtonElement>("to-guide").disabled = chosenTargets === null;
   element("layout-choices").replaceChildren(...cards);
+}
+
+/** How close counts as "on its spot"; the same rule the guide uses. */
+function placementToleranceForDoor(): number {
+  return Math.max(6, Math.max(doorView!.doorWidth, doorView!.doorHeight) * 0.012);
 }
 
 function captioned(picture: HTMLCanvasElement, caption: string): HTMLElement {
@@ -816,7 +842,7 @@ function gradientPicture(targets: Map<string, Rect>): HTMLCanvasElement {
 
 function arrangeForStyle(style: LayoutStyle): Map<string, Rect> {
   return arrangeMagnets(
-    magnets.map((magnet) => ({ id: magnet.id, colour: magnet.colour, width: magnet.box.width, height: magnet.box.height })),
+    magnets.map((magnet) => ({ id: magnet.id, name: magnet.name, colour: magnet.colour, width: magnet.box.width, height: magnet.box.height })),
     doorView!.doorWidth,
     doorView!.doorHeight,
     style,
@@ -848,6 +874,8 @@ async function runGuide(): Promise<void> {
   activeVoice = voice;
   voice.setMuted(voiceIsMutedByChoice());
   showGuideControls();
+  element("finished-panel").hidden = true;
+  startAirPodsControls();
   element("instruction").textContent = "Loading hand tracking…";
   handTracker ??= await startHandTracker();
 
@@ -925,7 +953,8 @@ async function runGuide(): Promise<void> {
     fitPictureOnScreen(canvas);
     context.putImageData(doorPicture, 0, 0);
     if (latest) drawGuideMarks(context, latest, hands);
-    if (!latest?.finished) requestAnimationFrame(drawFrame);
+    if (latest?.finished) showFinished(doorPicture);
+    else requestAnimationFrame(drawFrame);
   };
   requestAnimationFrame(drawFrame);
 }
@@ -958,6 +987,81 @@ function drawGuideMarks(context: CanvasRenderingContext2D, output: GuideOutput, 
 
 let activeVoice: Voice | null = null;
 
+/** The end of a session: the door as scanned next to the door as it is now, and a way to keep the picture. */
+function showFinished(doorNow: ImageData): void {
+  const draw = (id: string, picture: ImageData) => {
+    const canvas = element<HTMLCanvasElement>(id);
+    canvas.width = picture.width;
+    canvas.height = picture.height;
+    canvas.getContext("2d")!.putImageData(picture, 0, 0);
+  };
+  draw("before-picture", scannedDoorPicture!);
+  draw("after-picture", doorNow);
+  element("finished-panel").hidden = false;
+  stopAirPodsControls();
+}
+element("save-after-picture").addEventListener("click", () => {
+  const link = document.createElement("a");
+  link.download = "fridge-after.png";
+  link.href = element<HTMLCanvasElement>("after-picture").toDataURL("image/png");
+  link.click();
+});
+
+/**
+ * AirPods (and other headphones) send their stem presses to whatever the browser is playing.
+ * Speech does not count as playing, so a silent sound loops while the guide runs; the browser
+ * then hands the presses to this page. One press pauses or carries on, two presses mean
+ * "it is on its spot, next".
+ */
+let silentLoop: HTMLAudioElement | null = null;
+
+function startAirPodsControls(): void {
+  if (!("mediaSession" in navigator)) return;
+  silentLoop ??= Object.assign(new Audio(silentSoundAsDataUrl()), { loop: true, volume: 0.01 });
+  void silentLoop.play().catch((problem) => console.warn("Headphone controls are off: the silent sound could not start.", problem));
+  navigator.mediaSession.metadata = new MediaMetadata({ title: "Magnet guide" });
+  const togglePauseFromHeadphones = () => {
+    togglePause();
+    // Keep the silent sound playing either way, so the next press reaches this page too.
+    void silentLoop?.play();
+  };
+  navigator.mediaSession.setActionHandler("play", togglePauseFromHeadphones);
+  navigator.mediaSession.setActionHandler("pause", togglePauseFromHeadphones);
+  navigator.mediaSession.setActionHandler("nexttrack", () => {
+    if (!activeGuide?.isPausedNow) activeGuide?.confirmCurrentMoveByHand();
+  });
+}
+
+function stopAirPodsControls(): void {
+  silentLoop?.pause();
+  if (!("mediaSession" in navigator)) return;
+  for (const action of ["play", "pause", "nexttrack"] as MediaSessionAction[]) navigator.mediaSession.setActionHandler(action, null);
+}
+
+/** One second of silence as a WAV file. */
+function silentSoundAsDataUrl(): string {
+  const sampleRate = 8000;
+  const samples = sampleRate;
+  const bytes = new Uint8Array(44 + samples);
+  const view = new DataView(bytes.buffer);
+  const text = (offset: number, value: string) => [...value].forEach((char, i) => view.setUint8(offset + i, char.charCodeAt(0)));
+  text(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // plain samples
+  view.setUint16(22, 1, true); // one channel
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true); // 8 bits per sample
+  text(36, "data");
+  view.setUint32(40, samples, true);
+  bytes.fill(128, 44); // 128 is silence for 8-bit sound
+  return `data:audio/wav;base64,${btoa(String.fromCharCode(...bytes))}`;
+}
+
 /** Muting is remembered in this browser, so a muted voice stays muted after a reload. */
 function voiceIsMutedByChoice(): boolean {
   try {
@@ -987,8 +1091,8 @@ function togglePause(): void {
 }
 
 function showGuideControls(): void {
-  element("mute-voice").textContent = activeVoice?.isMuted ? "Unmute voice" : "Mute voice";
-  element("pause-guide").textContent = activeGuide?.isPausedNow ? "Continue" : "Pause";
+  element("mute-voice").textContent = activeVoice?.isMuted ? "Unmute voice (M)" : "Mute voice (M)";
+  element("pause-guide").textContent = activeGuide?.isPausedNow ? "Continue (P)" : "Pause (P)";
 }
 
 element("mute-voice").addEventListener("click", (event) => {

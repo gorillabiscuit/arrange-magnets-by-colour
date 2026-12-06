@@ -3,6 +3,8 @@ import { Point, Rect } from "./geometry";
 
 export interface MagnetToArrange {
   id: string;
+  /** How the magnet is called, for messages to the user. */
+  name?: string;
   colour: Oklab;
   width: number;
   height: number;
@@ -38,7 +40,7 @@ export function arrangeMagnets(
 ): Map<string, Rect> {
   if (magnets.length === 0) return new Map();
   for (const magnet of magnets) {
-    if (magnet.width > doorWidth || magnet.height > doorHeight) throw new Error(`Magnet ${magnet.id} is larger than the area you marked.`);
+    if (magnet.width > doorWidth || magnet.height > doorHeight) throw new Error(`${magnet.name ?? "A magnet"} is bigger than the area you marked.`.replace(/^the /, "The "));
   }
   const wishedSpots = wishedSpotsInUnitSquare(magnets, style);
   // Start from a grid with the door's proportions, so the gradient runs both across and down;

@@ -15,10 +15,10 @@
         <li data-step="layout">3 · Layout</li>
         <li data-step="guide">4 · Guide</li>
       </ol>
-      <span id="restored-note" hidden>Picked up where you left off. If the camera has moved, start over.</span>
+      <span id="restored-note" hidden>Picked up where you left off. If the phone has moved, go to step 1 and drag the corner dots back onto the door's corners; the scan and names are kept.</span>
       <button id="start-over" class="quiet">Start over</button>
     </header>
-    <p id="error" hidden></p>
+    <p id="error" role="alert" hidden></p>
 
     <section id="screen-setup">
       <div class="side">
@@ -45,7 +45,7 @@
     <section id="screen-scan" hidden>
       <div class="side">
         <h2>Check what was found</h2>
-        <p id="scan-summary"></p>
+        <p id="scan-summary" aria-live="polite"></p>
         <h3>1. Blocked areas</h3>
         <p class="hint">Places where no magnet can go: the door handle, a panel that is not magnetic. Magnets inside a blocked area are taken off the list; names and fixes of the others are kept.</p>
         <h3>2. Magnets</h3>
@@ -60,6 +60,7 @@
         <h3>Names</h3>
         <p class="hint">A model on this Mac looks at each magnet once and names it. You can type over any name.</p>
         <label>Model <select id="model-choice"></select></label>
+        <div class="buttons"><button id="check-models" class="quiet" hidden>Check again</button></div>
         <div class="buttons"><button id="name-magnets" class="quiet">Name the unnamed magnets</button><button id="stop-naming" class="quiet" hidden>Stop naming</button></div>
         <p id="naming-progress"></p>
         <ul id="magnet-list"></ul>
@@ -84,25 +85,36 @@
     </section>
 
     <section id="screen-guide" hidden>
-      <div class="side">
-        <div class="buttons guide-controls">
-          <button id="mute-voice" class="quiet" title="Shortcut: M">Mute voice</button>
-          <button id="pause-guide" class="quiet" title="Shortcut: P">Pause</button>
-        </div>
-        <p id="instruction">Getting ready…</p>
-        <p id="progress"></p>
-        <p class="hint">The yellow outline is a suggestion. You can lift any magnet that still has to move, and you will be told where it goes. Green dashed outline: put it here.</p>
-        <p id="listening" class="hint"></p>
-        <p id="heard" class="hint"></p>
-        <h3>You can say</h3>
-        <ul id="command-list"></ul>
+      <div class="guide-band">
+        <p id="instruction" aria-live="polite">Getting ready…</p>
+        <p id="progress" aria-live="polite"></p>
         <div class="buttons">
-          <button class="quiet" data-go="layout">Back</button>
-          <button id="confirm-by-hand">It is on its spot, next</button>
+          <button id="confirm-by-hand">It is on its spot, next (Space)</button>
+          <button id="mute-voice" class="quiet">Mute voice (M)</button>
+          <button id="pause-guide" class="quiet">Pause (P)</button>
           <button id="reconnect-camera" hidden>Reconnect camera</button>
+          <button class="quiet" data-go="layout">Back</button>
         </div>
       </div>
+      <div class="side">
+        <p class="hint">The yellow outline is a suggestion. You can lift any magnet that still has to move, and you will be told where it goes. Green dashed outline: put it here.</p>
+        <p class="hint">With AirPods: press the stem once to pause or carry on, twice for "it is on its spot, next".</p>
+        <p id="listening" class="hint"></p>
+        <p id="heard" class="hint"></p>
+        <details>
+          <summary>What you can say</summary>
+          <ul id="command-list"></ul>
+        </details>
+      </div>
       <div class="picture-column"><canvas id="guide-view"></canvas></div>
+      <div id="finished-panel" class="finished" hidden>
+        <h2>Finished. Every magnet is in place.</h2>
+        <div class="before-after">
+          <figure><canvas id="before-picture"></canvas><figcaption>Before</figcaption></figure>
+          <figure><canvas id="after-picture"></canvas><figcaption>After</figcaption></figure>
+        </div>
+        <div class="buttons"><button id="save-after-picture">Save the after picture</button></div>
+      </div>
     </section>
 
     <script type="module" src="/src/main.ts"></script>

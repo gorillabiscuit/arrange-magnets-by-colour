@@ -252,7 +252,11 @@ export class Guide {
         magnet.current = whereItIsNow;
         this.lastAcceptedMove = stage.move;
         this.stage = this.stageForNextMove();
-        return this.output(`Yes. ${this.standingInstruction()}`);
+        // Every tenth magnet gets a count, so a long session has milestones you can hear.
+        const placed = this.placedCount();
+        const remaining = this.magnets.length - placed;
+        const milestone = placed % 10 === 0 && remaining > 0 ? `That's ${placed}, ${remaining} to go. ` : "";
+        return this.output(`Yes. ${milestone}${this.standingInstruction()}`);
       }
       // "Hold on" could be heard as "keep holding it"; this only says the camera is looking.
       if (isOnTheSpot) return this.output("Checking.", true);

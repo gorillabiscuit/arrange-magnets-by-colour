@@ -286,4 +286,19 @@ describe("the guide", () => {
       expect(session.look(2).isDirection).toBe(false); // "Yes. Pick up …" is a new standing instruction
     });
   });
+
+  it("says how far along you are at every tenth magnet", () => {
+    const session = new Session((magnets) => {
+      // Oslo and eight more magnets are already in place, so Paris is the tenth.
+      for (let k = 0; k < 8; k++) {
+        const spot = { x: 10 + k * 42, y: 200, width: 40, height: 40 };
+        magnets.push({ id: `placed-${k}`, name: `placed ${k}`, colourName: "grey", current: spot, target: spot, scannedAt: spot });
+      }
+    }, Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`placed-${k}`, { pattern: 50 + k }])));
+    session.look();
+    session.onTheDoor.delete("paris");
+    session.look();
+    session.onTheDoor.set("paris", at(300, 100));
+    expect(session.look(2).instruction).toMatch(/^Yes\. That's 10, 1 to go\. Pick up /);
+  });
 });
