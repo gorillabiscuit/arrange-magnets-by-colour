@@ -105,6 +105,8 @@ type FinderMagnet = FoundMagnet & { id: string };
 /** What the magnet finder returned for the current scan picture, in door coordinates. */
 let magnetsFoundByFinder: FinderMagnet[] = [];
 let finderMagnetIdsRemovedByHand = new Set<string>();
+/** Every magnet made from the current scan, also those now inside a no-magnet area, so one that comes back keeps its name. */
+let knownMagnetsById = new Map<string, ScannedMagnet>();
 
 function saveState(): void {
   const state: SavedState = {
@@ -168,9 +170,11 @@ document.querySelectorAll<HTMLButtonElement>("[data-go]").forEach((button) => {
 
 // ---------------------------------------------------------------- camera
 
-async function startCamera(deviceId?: string): Promise<void> {
+/** Starts the camera. Returns false when the camera asked for was not there and another one is showing. */
+async function startCamera(deviceId?: string): Promise<boolean> {
   (video.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop());
   // The iPhone gives up to 1920 x 1440; asking for that much gets the most detail any camera offers.
+  let gotAnotherCamera = false;
   const askFor = (id?: string) =>
     navigator.mediaDevices.getUserMedia({ video: { deviceId: id ? { exact: id } : undefined, width: { ideal: 1920 }, height: { ideal: 1440 } } });
   let stream: MediaStream;
@@ -181,6 +185,7 @@ async function startCamera(deviceId?: string): Promise<void> {
     if (deviceId && (name === "OverconstrainedError" || name === "NotFoundError")) {
       // The camera used last time is not there (for example the phone is not connected). Use any camera, and say so.
       stream = await askFor();
+      gotAnotherCamera = true;
       showError(new Error("The camera used last time was not found, so another camera is showing. Pick the right one in the Camera list, then drag the corners back onto the door if needed."));
     } else {
       throw new Error(`The camera could not be opened (${(cause as Error).message}). Allow camera access for this page, then reload it.`, { cause });
@@ -193,6 +198,7 @@ async function startCamera(deviceId?: string): Promise<void> {
   const activeId = stream.getVideoTracks()[0].getSettings().deviceId;
   activeCameraId = activeId;
   choice.replaceChildren(...cameras.map((camera) => new Option(camera.label || "Camera", camera.deviceId, false, camera.deviceId === activeId)));
+  return !gotAnotherCamera;
 }
 
 /** True while the camera delivers live pictures; false when its stream ended or has not started. */
@@ -376,12 +382,12 @@ element("new-outline").addEventListener("click", () => {
   leftOutOutlinesInCamera.push([]);
   saveState();
 });
-// Blocked areas are measured inside the four corners, so new corners make them meaningless.
+// Outlines are clicked on the camera picture, so new corners or a new camera make them meaningless.
+// No-magnet areas drawn on the scan are door positions and stay valid.
 element("reset-corners").addEventListener("click", () => {
   cornersInCamera = [];
   leftOutOutlinesInCamera = [];
   areasInsideLeftOutOutlines = [];
-  blockedAreasDrawnByHand = [];
   saveState(); // without this, the old corners came back on the next page reload
 });
 element("clear-outline").addEventListener("click", () => {
@@ -398,7 +404,6 @@ element<HTMLSelectElement>("camera-choice").addEventListener("change", (event) =
   cornersInCamera = [];
   leftOutOutlinesInCamera = [];
   areasInsideLeftOutOutlines = [];
-  blockedAreasDrawnByHand = [];
   saveState();
   void startCamera((event.currentTarget as HTMLSelectElement).value);
 });
@@ -410,6 +415,7 @@ element("to-scan").addEventListener("click", () => {
     doorView = doorViewFromCorners(cornersInCamera, DOOR_LONGEST_SIDE_IN_PIXELS, { width: scannedDoorPicture.width, height: scannedDoorPicture.height });
     workOutAreasInsideLeftOutOutlines();
     showScreen("scan");
+    rebuildMagnetList(); // no-magnet areas may have been added or removed on the set-up screen
     void fillModelChoice();
     return;
   }
@@ -424,6 +430,8 @@ element("to-scan").addEventListener("click", () => {
 
 
 let finderIsBusy = false;
+/** Boxes the user drew and then removed again, so a rebuild does not bring them back. */
+let removedDrawnIds = new Set<string>();
 /** Why the last scan failed, shown on the scan screen until the next scan. */
 let scanProblem: string | null = null;
 /** Counts scans, so a result that arrives after a newer scan started is thrown away. */
@@ -450,6 +458,8 @@ async function takeScanPicture(): Promise<void> {
   magnets = [];
   magnetsFoundByFinder = [];
   finderMagnetIdsRemovedByHand = new Set();
+  knownMagnetsById = new Map();
+  removedDrawnIds = new Set();
   scanProblem = null;
   finderIsBusy = true;
   scanStartedAt = performance.now();
@@ -495,12 +505,13 @@ function rebuildMagnetList(): void {
     const blockedArea = everyBlockedArea().reduce((sum, blocked) => sum + overlapArea(box, blocked), 0);
     return blockedArea > 0.5 * box.width * box.height;
   };
-  const already = new Map(magnets.map((magnet) => [magnet.id, magnet]));
+  for (const magnet of magnets) knownMagnetsById.set(magnet.id, magnet);
   const fromFinder = magnetsFoundByFinder
     .filter((found) => !finderMagnetIdsRemovedByHand.has(found.id) && !mostlyBlocked(found.box))
-    .map((found) => already.get(found.id) ?? magnetFromBox(found.box, found.id, found.outline));
-  const drawnByHand = magnets.filter((magnet) => magnet.id.startsWith("drawn-") && !mostlyBlocked(magnet.box));
+    .map((found) => knownMagnetsById.get(found.id) ?? magnetFromBox(found.box, found.id, found.outline));
+  const drawnByHand = [...knownMagnetsById.values()].filter((magnet) => magnet.id.startsWith("drawn-") && !mostlyBlocked(magnet.box) && !removedDrawnIds.has(magnet.id));
   magnets = [...fromFinder, ...drawnByHand];
+  for (const magnet of magnets) knownMagnetsById.set(magnet.id, magnet);
   drawScanScreen();
 }
 
@@ -690,6 +701,7 @@ function rectBetween(first: Point, second: Point): Rect {
       const smallest = under.sort((p, q) => p.box.width * p.box.height - q.box.width * q.box.height)[0];
       if (smallest) {
         if (smallest.id.startsWith("found-")) finderMagnetIdsRemovedByHand.add(smallest.id);
+        else removedDrawnIds.add(smallest.id);
         magnets = magnets.filter((magnet) => magnet !== smallest);
       }
     }
@@ -742,9 +754,10 @@ element("name-magnets").addEventListener("click", async () => {
     for (let i = 0; i < idsToName.length && !namingShouldStop; i++) {
       // Looked up each time, so a magnet removed meanwhile is skipped and none is named in a stale list.
       const magnet = magnets.find((candidate) => candidate.id === idsToName[i]);
-      if (!magnet) continue;
+      if (!magnet || !hasColourName(magnet)) continue; // removed, or named by hand meanwhile
       element("naming-progress").textContent = `Naming magnet ${i + 1} of ${idsToName.length}…`;
-      magnet.name = await nameMagnetFromPicture(model, magnet.cutout.toDataURL("image/png"));
+      const name = await nameMagnetFromPicture(model, magnet.cutout.toDataURL("image/png"));
+      if (hasColourName(magnet)) magnet.name = name; // the user may have typed a name while the model was working
       drawMagnetList();
       saveState();
     }
@@ -757,7 +770,14 @@ element("name-magnets").addEventListener("click", async () => {
   }
 });
 element("stop-naming").addEventListener("click", () => (namingShouldStop = true));
-element("reconnect-camera").addEventListener("click", () => void startCamera(activeCameraId));
+element("reconnect-camera").addEventListener("click", async () => {
+  const sameCamera = await startCamera(activeCameraId);
+  if (!sameCamera && activeGuide && !activeGuide.isPausedNow) {
+    // Another camera sees the door from somewhere else, so guiding on it would be nonsense.
+    togglePause();
+    showError(new Error("The phone's camera is not there, so the guide is paused. Connect the phone, then press Reconnect camera, or go to step 1 to line up this camera."));
+  }
+});
 
 
 // ---------------------------------------------------------------- screen 3: layout
@@ -1095,7 +1115,10 @@ let silentLoop: HTMLAudioElement | null = null;
 function startAirPodsControls(): void {
   if (!("mediaSession" in navigator)) return;
   silentLoop ??= Object.assign(new Audio(silentSoundAsDataUrl()), { loop: true, volume: 0.01 });
-  void silentLoop.play().catch((problem) => console.warn("Headphone controls are off: the silent sound could not start.", problem));
+  element("headphones-status").textContent = "";
+  void silentLoop.play().catch((problem) => {
+    element("headphones-status").textContent = `The AirPods stem controls are off: the browser would not start the silent sound they need (${(problem as Error).message}).`;
+  });
   navigator.mediaSession.metadata = new MediaMetadata({ title: "Magnet guide" });
   const togglePauseFromHeadphones = () => {
     togglePause();
@@ -1196,6 +1219,7 @@ element("confirm-by-hand").addEventListener("click", (event) => {
 });
 window.addEventListener("keydown", (event) => {
   if (currentScreen !== "guide" || event.target instanceof HTMLInputElement) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return; // Cmd+C, Cmd+P and a held key are not commands
   if (event.code === "Space") {
     event.preventDefault();
     if (!activeGuide?.isPausedNow) activeGuide?.confirmCurrentMoveByHand();
@@ -1216,6 +1240,28 @@ element("start-over").addEventListener("click", async () => {
   location.reload();
 });
 
+/**
+ * The first version gave magnets ids like "magnet-12" and its finder results had none. The finder
+ * results now have ids from their order; each old magnet takes the id of the finder result with the
+ * same box, a magnet with no such result was drawn by hand, and a finder result with no magnet was
+ * removed by hand.
+ */
+function giveFirstVersionMagnetsStableIds(savedMagnets: Omit<ScannedMagnet, "cutout">[]): void {
+  const sameBox = (a: Rect, b: Rect) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.width - b.width) + Math.abs(a.height - b.height) < 0.01;
+  const matched = new Set<string>();
+  for (const saved of savedMagnets) {
+    if (!saved.id.startsWith("magnet-")) continue;
+    const found = magnetsFoundByFinder.find((candidate) => !matched.has(candidate.id) && sameBox(candidate.box, saved.box));
+    if (found) {
+      saved.id = found.id;
+      matched.add(found.id);
+    } else {
+      saved.id = `drawn-${nextMagnetNumber++}`;
+    }
+  }
+  for (const found of magnetsFoundByFinder) if (!matched.has(found.id)) finderMagnetIdsRemovedByHand.add(found.id);
+}
+
 async function startFromSavedSession(): Promise<void> {
   const state = await loadRecord<SavedState>("state");
   const pictures = await loadRecord<SavedPictures>("pictures");
@@ -1235,16 +1281,23 @@ async function startFromSavedSession(): Promise<void> {
   // Sessions saved before finder magnets had ids get ids from their order, which is stable.
   magnetsFoundByFinder = (state.magnetsFoundByFinder ?? []).map((found, index) => ({ ...found, id: found.id ?? `found-0-${index}` }));
   finderMagnetIdsRemovedByHand = new Set(state.finderMagnetIdsRemovedByHand ?? []);
+  const savedMagnets = state.magnets.map((saved) => ({ ...saved }));
+  if (savedMagnets.some((saved) => saved.id.startsWith("magnet-"))) giveFirstVersionMagnetsStableIds(savedMagnets);
 
   // The voice may only start after a click, so a session saved while guiding reopens one click earlier, on the layout screen.
   let screen: ScreenName = state.screen === "guide" ? "layout" : state.screen;
-  if (cornersInCamera.length === 4 && pictures) {
+  if (pictures) {
+    // The scan and the magnets are loaded even when the corners are being re-clicked, so nothing is lost
+    // if the page reloads half-way through that.
     const asImageData = (saved: SavedPicture) => new ImageData(new Uint8ClampedArray(saved.data), saved.width, saved.height);
-    doorView = doorViewFromCorners(cornersInCamera, DOOR_LONGEST_SIDE_IN_PIXELS, { width: pictures.scannedDoorPicture.width, height: pictures.scannedDoorPicture.height });
-    workOutAreasInsideLeftOutOutlines();
     scannedDoorPicture = asImageData(pictures.scannedDoorPicture);
     sharpDoorPicture = asImageData(pictures.sharpDoorPicture);
-    magnets = state.magnets.map((saved) => ({ ...saved, cutout: cutOutMagnetPicture(saved.box) }));
+    magnets = savedMagnets.map((saved) => ({ ...saved, cutout: cutOutMagnetPicture(saved.box) }));
+    for (const magnet of magnets) knownMagnetsById.set(magnet.id, magnet);
+  }
+  if (cornersInCamera.length === 4 && pictures) {
+    doorView = doorViewFromCorners(cornersInCamera, DOOR_LONGEST_SIDE_IN_PIXELS, { width: pictures.scannedDoorPicture.width, height: pictures.scannedDoorPicture.height });
+    workOutAreasInsideLeftOutOutlines();
   } else {
     screen = "setup";
   }
