@@ -9,7 +9,11 @@ Everything runs locally. No pictures or sound leave your computer.
 1. **Set up.** Point the camera at the fridge and click the four corners of the door. Optionally mark parts to leave out, such as the handle.
 2. **Scan.** Meta's Segment Anything model finds every magnet. You fix any mistakes by hand, and a local vision model in LM Studio can name each magnet.
 3. **Layout.** Choose one of three gradients: a colour wheel, a diagonal rainbow, or light to dark. Each is packed to fit your magnets and shown as a preview.
-4. **Guide.** The app speaks one move at a time and checks through the camera that each magnet lands on its spot. You can answer by voice: "done", "skip", "where", "which one", "undo", "how many left", "pause", "continue".
+4. **Guide.** The app speaks one move at a time and checks through the camera that each magnet lands on its spot. You can lift any magnet that still has to move, and it tells you where that one goes. You can answer by voice: "done", "skip", "where", "which one", "undo", "how many left", "check", "pause", "continue". With AirPods, one press of the stem pauses or carries on, and two presses mean "it is on its spot, next". Keys: Space (on its spot), M (mute), P (pause), C (check).
+
+If you would rather not be guided move by move, save the picture of the finished door from the layout screen, send it to your phone, place the magnets yourself, then say "check". The app looks at every spot at once, outlines the ones still to fix, and guides you through only those.
+
+Your progress is saved in the browser. If the phone gets moved, go back to step 1 and drag the corner dots onto the door's corners again; the scan, names and progress are kept.
 
 ## Running it
 
