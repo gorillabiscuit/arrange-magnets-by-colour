@@ -276,13 +276,13 @@ function setUpPrompt(): string {
   }
   const currentOutline = leftOutOutlinesInCamera.at(-1);
   if (!currentOutline) {
-    return "All four corners are set. Press “Next: scan the magnets”. Or mark a part to leave out, such as the handle: click around it, point by point. You can drag any dot to move it.";
+    return "All four corners are set. Press “Next”. Or mark a no-magnet area, such as the handle: click around it, point by point. You can drag any dot to move it.";
   }
   if (currentOutline.length < 3) {
-    return `This area to leave out has ${currentOutline.length} point${currentOutline.length === 1 ? "" : "s"}. Add ${3 - currentOutline.length} more, or press “Remove last point” (or Backspace). Next waits until then.`;
+    return `This no-magnet area has ${currentOutline.length} point${currentOutline.length === 1 ? "" : "s"}. Add ${3 - currentOutline.length} more, or press “Remove last point” (or Backspace). Next waits until then.`;
   }
   const finished = leftOutOutlinesInCamera.filter((outline) => outline.length >= 3).length;
-  return `${finished} area${finished === 1 ? "" : "s"} to leave out (red). Click to add a point to the last one, press “Start another area”, or press “Next: scan the magnets”. Drag any dot to move it.`;
+  return `${finished} no-magnet area${finished === 1 ? "" : "s"} (red). Click to add a point to the last one, press “Start another area”, or press “Next”. Drag any dot to move it.`;
 }
 
 /**
@@ -391,7 +391,7 @@ element("clear-outline").addEventListener("click", () => {
 });
 element<HTMLSelectElement>("camera-choice").addEventListener("change", (event) => {
   // Another camera sees the door from somewhere else, so the corners must be clicked again.
-  if (cornersInCamera.length > 0 && !confirm("Switch camera? The corners and left-out areas will have to be clicked again.")) {
+  if (cornersInCamera.length > 0 && !confirm("Switch camera? The corners and no-magnet areas will have to be clicked again.")) {
     (event.currentTarget as HTMLSelectElement).value = activeCameraId ?? "";
     return;
   }
@@ -452,7 +452,12 @@ async function takeScanPicture(): Promise<void> {
   finderMagnetIdsRemovedByHand = new Set();
   scanProblem = null;
   finderIsBusy = true;
+  scanStartedAt = performance.now();
   drawScanScreen();
+  const countSeconds = setInterval(() => {
+    if (!finderIsBusy || scanNumber !== latestScanNumber) clearInterval(countSeconds);
+    else element("scan-summary").textContent = `Looking for magnets. This takes about 45 seconds (${Math.round((performance.now() - scanStartedAt) / 1000)} so far)…`;
+  }, 1000);
   try {
     // The sharp picture gives the finder three times the detail of the working picture.
     const sharpCanvas = document.createElement("canvas");
@@ -534,7 +539,10 @@ function cutOutMagnetPicture(box: Rect): HTMLCanvasElement {
   return cutout;
 }
 
-function drawScanScreen(dragInProgress?: Rect): void {
+/** The magnet whose name row or box the pointer or keyboard is on, drawn brighter on both. */
+let highlightedMagnetId: string | null = null;
+
+function drawScanPicture(dragInProgress?: Rect): void {
   const canvas = element<HTMLCanvasElement>("scan-view");
   canvas.width = scannedDoorPicture!.width;
   canvas.height = scannedDoorPicture!.height;
@@ -544,13 +552,33 @@ function drawScanScreen(dragInProgress?: Rect): void {
   context.lineWidth = 2;
   context.strokeStyle = "#f2c744";
   for (const magnet of magnets) context.strokeRect(magnet.box.x, magnet.box.y, magnet.box.width, magnet.box.height);
+  const highlighted = magnets.find((magnet) => magnet.id === highlightedMagnetId);
+  if (highlighted) {
+    context.lineWidth = 4;
+    context.strokeStyle = "#ffffff";
+    context.strokeRect(highlighted.box.x - 2, highlighted.box.y - 2, highlighted.box.width + 4, highlighted.box.height + 4);
+    context.lineWidth = 2;
+  }
   drawBlockedAreas(context);
   if (dragInProgress) {
-    context.strokeStyle = draggingDrawsABlockedArea() ? "#e0564f" : "#58c98b";
+    context.strokeStyle = draggingDrawsABlockedArea() ? "#e0564f" : "#f2c744";
     context.strokeRect(dragInProgress.x, dragInProgress.y, dragInProgress.width, dragInProgress.height);
   }
+}
+
+function highlightMagnet(id: string | null): void {
+  if (id === highlightedMagnetId) return;
+  highlightedMagnetId = id;
+  drawScanPicture();
+  document.querySelectorAll<HTMLLIElement>("#magnet-list li").forEach((row) => row.classList.toggle("highlighted", row.dataset.magnetId === id));
+}
+
+let scanStartedAt = 0;
+
+function drawScanScreen(dragInProgress?: Rect): void {
+  drawScanPicture(dragInProgress);
   element("scan-summary").textContent = finderIsBusy
-    ? "Looking for magnets. This takes about 45 seconds…"
+    ? `Looking for magnets. This takes about 45 seconds (${Math.round((performance.now() - scanStartedAt) / 1000)} so far)…`
     : scanProblem ?? `Found ${magnets.length} magnet${magnets.length === 1 ? "" : "s"}. Each should have exactly one yellow box.`;
   element<HTMLButtonElement>("to-layout").disabled = finderIsBusy || magnets.length < 2;
   element<HTMLButtonElement>("scan-again").disabled = finderIsBusy;
@@ -565,6 +593,11 @@ function drawMagnetList(): void {
   element("magnet-list").replaceChildren(
     ...magnets.map((magnet) => {
       const row = document.createElement("li");
+      row.dataset.magnetId = magnet.id;
+      row.classList.toggle("highlighted", magnet.id === highlightedMagnetId);
+      // Hovering or typing in a row shows which box on the picture it belongs to.
+      row.addEventListener("mouseenter", () => highlightMagnet(magnet.id));
+      row.addEventListener("focusin", () => highlightMagnet(magnet.id));
       const nameInput = document.createElement("input");
       nameInput.type = "text";
       nameInput.setAttribute("aria-label", `Name of magnet ${magnets.indexOf(magnet) + 1}`);
@@ -624,7 +657,18 @@ function rectBetween(first: Point, second: Point): Rect {
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
-    if (dragStart) drawScanScreen(rectBetween(dragStart, pointInCanvas(canvas, event)));
+    const at = pointInCanvas(canvas, event);
+    if (dragStart) {
+      drawScanScreen(rectBetween(dragStart, at));
+      return;
+    }
+    // Pointing at a box highlights its name in the list, and scrolls the list to it.
+    const under = magnets.filter((magnet) => rectContainsPoint(magnet.box, at));
+    const smallest = under.sort((p, q) => p.box.width * p.box.height - q.box.width * q.box.height)[0];
+    if (smallest && smallest.id !== highlightedMagnetId) {
+      highlightMagnet(smallest.id);
+      document.querySelector(`#magnet-list li[data-magnet-id="${smallest.id}"]`)?.scrollIntoView({ block: "nearest" });
+    }
   });
   canvas.addEventListener("pointerup", (event) => {
     if (!dragStart) return;

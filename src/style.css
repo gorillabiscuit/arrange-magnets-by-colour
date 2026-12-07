@@ -78,3 +78,5 @@ button[hidden] { display: none; }
   .layout-choice { width: 100%; }
 }
 #last-reply { font-size: 20px; color: var(--accent); margin: 6px 0 0; min-height: 1.2em; }
+#magnet-list li.highlighted { background: #2c3038; border-radius: 6px; }
+#magnet-list li.highlighted input { border-color: #ffffff; }

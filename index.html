@@ -27,12 +27,12 @@
         <label>Camera <select id="camera-choice"></select></label>
         <p>Then click <b>on the camera picture itself</b>, once on each corner of the area you want to fill, in this order:</p>
         <p class="order"><b>top-left</b>, <b>top-right</b>, <b>bottom-right</b>, <b>bottom-left</b>.</p>
-        <p class="hint">After those four you can mark parts to leave out, such as the door handle or a panel that is not magnetic: click around each one, with as many points as you like. This is optional. Any dot can be dragged to a better place.</p>
+        <p class="hint">After those four you can mark no-magnet areas, such as the door handle or a panel that is not magnetic: click around each one, with as many points as you like. This is optional. Any dot can be dragged to a better place.</p>
         <div class="buttons">
           <button id="reset-corners" class="quiet" hidden>Clear corners and areas</button>
           <button id="remove-last-point" class="quiet" hidden>Remove last point</button>
           <button id="new-outline" class="quiet" hidden>Start another area</button>
-          <button id="clear-outline" class="quiet" hidden>Clear the left-out areas</button>
+          <button id="clear-outline" class="quiet" hidden>Clear the no-magnet areas</button>
           <button id="to-scan" disabled>Next: scan the magnets</button>
         </div>
       </div>
@@ -46,13 +46,13 @@
       <div class="side">
         <h2>Check what was found</h2>
         <p id="scan-summary" aria-live="polite"></p>
-        <h3>1. Blocked areas</h3>
-        <p class="hint">Places where no magnet can go: the door handle, a panel that is not magnetic. Magnets inside a blocked area are taken off the list; names and fixes of the others are kept.</p>
+        <h3>1. No-magnet areas</h3>
+        <p class="hint">Places where no magnet can go, if you did not mark them on the first screen: the door handle, a panel that is not magnetic. Magnets inside one are taken off the list; names and fixes of the others are kept.</p>
         <h3>2. Magnets</h3>
         <p class="hint">Fix mistakes by hand. Click a box to remove it, for example one around something that is not a magnet. Drag a box around a magnet that was missed. If two magnets share one box, remove it and draw two.</p>
         <fieldset id="drag-mode">
           <legend>Dragging on the picture draws</legend>
-          <label><input type="radio" name="drag-mode" id="draw-blocked-area" /> a blocked area (red)</label>
+          <label><input type="radio" name="drag-mode" id="draw-blocked-area" /> a no-magnet area (red)</label>
           <label><input type="radio" name="drag-mode" id="draw-magnet-box" checked /> a box around a missed magnet (yellow)</label>
           <p class="hint">A single click removes the box or area under it.</p>
         </fieldset>
