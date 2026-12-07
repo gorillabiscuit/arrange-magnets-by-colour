@@ -80,6 +80,8 @@
           <button class="quiet" data-go="scan">Back</button>
           <button id="to-guide" disabled>Start guiding</button>
         </div>
+        <p class="hint">To work from a picture instead of being guided move by move: save the picture of the finished door, send it to your phone (AirDrop works), place the magnets, then press “Check the whole door” on the guide screen or say “check”.</p>
+        <div class="buttons"><button id="save-plan" class="quiet" disabled>Save a picture of the finished door</button></div>
       </div>
       <div id="layout-choices"></div>
     </section>
@@ -88,10 +90,12 @@
       <div class="guide-band">
         <p id="instruction" aria-live="polite">Getting ready…</p>
         <p id="progress" aria-live="polite"></p>
+        <p id="last-reply" aria-live="polite"></p>
         <div class="buttons">
           <button id="confirm-by-hand">It is on its spot, next (Space)</button>
           <button id="mute-voice" class="quiet">Mute voice (M)</button>
           <button id="pause-guide" class="quiet">Pause (P)</button>
+          <button id="check-door" class="quiet">Check the whole door (C)</button>
           <button id="reconnect-camera" hidden>Reconnect camera</button>
           <button class="quiet" data-go="layout">Back</button>
         </div>

@@ -174,7 +174,7 @@ describe("the guide", () => {
     const session = new Session();
     const spoken: string[] = [];
     const record = (output: GuideOutput) => spoken.push(output.instruction, ...(output.reply ? [output.reply] : []));
-    for (const command of ["how_many_left", "which_one", "where", "repeat", "pause", "continue", "skip", "undo", "done", "done", "done"] as const) {
+    for (const command of ["how_many_left", "which_one", "where", "repeat", "pause", "continue", "check", "skip", "undo", "done", "done", "done"] as const) {
       session.guide.hearCommand(command);
       record(session.look(1));
     }
@@ -300,5 +300,45 @@ describe("the guide", () => {
     session.look();
     session.onTheDoor.set("paris", at(300, 100));
     expect(session.look(2).instruction).toMatch(/^Yes\. That's 10, 1 to go\. Pick up /);
+  });
+
+  describe("checking the whole door", () => {
+    it("counts every magnet already on its spot and outlines the rest", () => {
+      const session = new Session();
+      session.look();
+      // Paris was put on its spot without the guide watching (while paused).
+      session.guide.hearCommand("pause");
+      session.onTheDoor.set("paris", at(300, 100));
+      session.look();
+      session.guide.hearCommand("continue");
+      session.guide.hearCommand("check");
+      const output = session.look(1);
+      expect(output.reply).toBe("2 in place, 1 to fix. The red outlines show where.");
+      expect(output.stillToFix).toEqual([at(300, 300)]); // Rome's spot
+      expect(output.instruction).toBe("Pick up Rome, bottom left.");
+    });
+
+    it("does not count a magnet as placed when a look-alike sits on its spot and it has not moved", () => {
+      // Rome looks exactly like Paris and already sits on Paris's spot; Paris has not moved.
+      const session = new Session((magnets) => {
+        magnets[1].current = magnets[1].scannedAt = at(300, 100);
+      }, { rome: { pattern: 1 } });
+      session.guide.hearCommand("check");
+      expect(session.look(1).reply).not.toMatch(/^2 in place/);
+    });
+
+    it("says so when every magnet is in place", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("pause");
+      session.onTheDoor.set("paris", at(300, 100));
+      session.onTheDoor.set("rome", at(300, 300));
+      session.look();
+      session.guide.hearCommand("continue");
+      session.guide.hearCommand("check");
+      const output = session.look(1);
+      expect(output.reply).toBe("All 3 magnets are in place.");
+      expect(output.finished).toBe(true);
+    });
   });
 });

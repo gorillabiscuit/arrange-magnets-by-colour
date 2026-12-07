@@ -1,6 +1,6 @@
 import { createModel } from "vosk-browser";
 
-export type VoiceCommand = "done" | "skip" | "repeat" | "which_one" | "where" | "undo" | "pause" | "continue" | "how_many_left";
+export type VoiceCommand = "done" | "skip" | "repeat" | "which_one" | "where" | "undo" | "pause" | "continue" | "how_many_left" | "check";
 
 /**
  * Everything the app understands. The app's own spoken sentences never contain one of these
@@ -16,6 +16,7 @@ export const SPOKEN_COMMANDS: { phrase: string; command: VoiceCommand; meaning: 
   { phrase: "pause", command: "pause", meaning: "stop until you say continue" },
   { phrase: "continue", command: "continue", meaning: "carry on after a pause" },
   { phrase: "how many left", command: "how_many_left", meaning: "how many magnets still to place" },
+  { phrase: "check", command: "check", meaning: "look at the whole door and say what is left to fix" },
 ];
 
 /**

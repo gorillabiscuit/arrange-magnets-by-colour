@@ -38,6 +38,8 @@ export interface GuideOutput {
   pickUpFrom: Rect | null;
   /** Outline this: where it has to go. */
   putDownAt: Rect | null;
+  /** After a whole-door check: the spots whose magnet is not there yet, outlined until they are filled. */
+  stillToFix: Rect[];
   magnetId: string | null;
   finished: boolean;
   placedCount: number;
@@ -74,6 +76,9 @@ const MILLISECONDS_TO_SAY_WHERE_IT_GOES = 2500;
  */
 export class Guide {
   private currentStage!: Stage;
+  private wholeDoorCheckAsked = false;
+  /** Ids of the magnets the last whole-door check found not on their spot. */
+  private idsStillToFix = new Set<string>();
   /** The door as it looked after the last thing that happened; changes are measured against it. */
   private stillPicture: GreyPicture | null = null;
   private takeNewStillPicture = true;
@@ -121,6 +126,11 @@ export class Guide {
     }
     const seen: Seen = { ...observation, grey };
     if (this.isPaused) return this.output("Paused.");
+    if (this.wholeDoorCheckAsked) {
+      this.wholeDoorCheckAsked = false;
+      this.checkWholeDoor(seen);
+      return this.output(null);
+    }
     if (this.stage.name === "waiting_for_pick_up") this.watchForPickUp(this.stage, seen);
     else if (this.stage.name === "lifted_magnet_must_go_back") this.watchForMagnetPutBack(this.stage, seen);
     if (this.stage.name === "carrying") return this.guideToDestination(this.stage, seen);
@@ -181,6 +191,10 @@ export class Guide {
           this.replyWaitingToBeSpoken = `Back to ${this.magnetById(backTo.magnetId).name}. It goes ${this.spotInWords(backTo.destination, backTo.magnetId)}.`;
           this.lastAcceptedMove = null;
         }
+        break;
+      case "check":
+        // Done on the next camera picture, which the check needs.
+        this.wholeDoorCheckAsked = true;
         break;
       case "how_many_left":
         this.replyWaitingToBeSpoken = `${this.magnets.length - this.placedCount()} to go.`;
@@ -259,7 +273,8 @@ export class Guide {
         return this.output(`Yes. ${milestone}${this.standingInstruction()}`);
       }
       // "Hold on" could be heard as "keep holding it"; this only says the camera is looking.
-      if (isOnTheSpot) return this.output("Checking.", true);
+      // ("Checking" is avoided: it sounds like the spoken command "check".)
+      if (isOnTheSpot) return this.output("One moment.", true);
       return this.output(`Not quite. Move it ${this.directionWords(offBy)}.`, true);
     }
     this.checksInARow.delete("on_the_spot");
@@ -297,22 +312,27 @@ export class Guide {
     const instruction = instructionForNow ?? this.standingInstruction();
     const stage = this.stage;
     if (stage.name === "finished" || this.isPaused) {
-      return { instruction, isDirection, reply, pickUpFrom: null, putDownAt: null, magnetId: null, finished: stage.name === "finished", placedCount: this.placedCount() };
+      return { instruction, isDirection, reply, stillToFix: this.spotsStillToFix(), pickUpFrom: null, putDownAt: null, magnetId: null, finished: stage.name === "finished", placedCount: this.placedCount() };
     }
     if (stage.name === "lifted_magnet_must_go_back") {
       const lifted = this.magnetById(stage.liftedMagnetId);
-      return { instruction, isDirection, reply, pickUpFrom: null, putDownAt: lifted.current, magnetId: lifted.id, finished: false, placedCount: this.placedCount() };
+      return { instruction, isDirection, reply, stillToFix: this.spotsStillToFix(), pickUpFrom: null, putDownAt: lifted.current, magnetId: lifted.id, finished: false, placedCount: this.placedCount() };
     }
     return {
       instruction,
       isDirection,
       reply,
+      stillToFix: this.spotsStillToFix(),
       pickUpFrom: stage.name === "waiting_for_pick_up" ? this.magnetById(stage.move.magnetId).current : null,
       putDownAt: stage.move.destination,
       magnetId: stage.move.magnetId,
       finished: false,
       placedCount: this.placedCount(),
     };
+  }
+
+  private spotsStillToFix(): Rect[] {
+    return this.magnets.filter((magnet) => this.idsStillToFix.has(magnet.id) && !isOnItsTarget(magnet, this.placementTolerance)).map((magnet) => magnet.target);
   }
 
   private placedCount(): number {
@@ -366,6 +386,34 @@ export class Guide {
       if (!best || distanceBetween(rectCentre(match.box), nearestTo) < distanceBetween(rectCentre(best), nearestTo)) best = match.box;
     }
     return best;
+  }
+
+  /**
+   * Looks at every magnet's spot at once, for when magnets were placed without the step-by-step
+   * guide (for example working from a picture of the finished door). Each magnet found on its
+   * spot counts as placed; the rest are outlined and the guide carries on with those.
+   */
+  private checkWholeDoor(observation: Seen): void {
+    if (this.stage.name === "lifted_magnet_must_go_back" || this.stage.name === "carrying") {
+      this.replyWaitingToBeSpoken = "Finish this one first, then say check.";
+      return;
+    }
+    for (const magnet of this.magnets) {
+      if (isOnItsTarget(magnet, this.placementTolerance)) continue;
+      const found = this.findOnItsSpot(magnet, magnet.target, observation);
+      // A look-alike magnet on the spot can match too. A magnet cannot be in two places, so it only
+      // counts as moved there if its picture is gone from where it was.
+      const stillWhereItWas = this.likenessAtItsSpot(magnet, observation) >= LIKENESS_OF_A_MAGNET_THAT_IS_THERE;
+      if (found && !stillWhereItWas) magnet.current = found;
+    }
+    const stillToFix = this.magnets.filter((magnet) => !isOnItsTarget(magnet, this.placementTolerance));
+    this.idsStillToFix = new Set(stillToFix.map((magnet) => magnet.id));
+    this.stage = this.stageForNextMove();
+    const placed = this.magnets.length - stillToFix.length;
+    this.replyWaitingToBeSpoken =
+      stillToFix.length === 0
+        ? `All ${placed} magnets are in place.`
+        : `${placed} in place, ${stillToFix.length} to fix. The red outlines show where.`;
   }
 
   /** The magnet, if its picture is on (or within a few pixels of) the given spot and no hand is over it. */

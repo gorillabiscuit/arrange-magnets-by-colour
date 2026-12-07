@@ -783,6 +783,7 @@ function drawLayoutChoices(): void {
       chosenTargets = targets;
       chosenStyle = style;
       element<HTMLButtonElement>("to-guide").disabled = false;
+      element<HTMLButtonElement>("save-plan").disabled = false;
       saveState();
     });
     // A layout chosen earlier (also before a page reload) stays chosen.
@@ -794,6 +795,7 @@ function drawLayoutChoices(): void {
     return card;
   });
   element<HTMLButtonElement>("to-guide").disabled = chosenTargets === null;
+  element<HTMLButtonElement>("save-plan").disabled = chosenTargets === null;
   element("layout-choices").replaceChildren(...cards);
 }
 
@@ -852,6 +854,28 @@ function arrangeForStyle(style: LayoutStyle): Map<string, Rect> {
 }
 
 element("to-guide").addEventListener("click", () => showScreen("guide"));
+
+/** The chosen layout drawn sharp, with each magnet's own picture on its spot, saved as an image file. */
+element("save-plan").addEventListener("click", () => {
+  if (!chosenTargets) throw new Error("Choose a layout first.");
+  const scale = CUTOUT_DETAIL_SCALE;
+  const plan = document.createElement("canvas");
+  plan.width = doorView!.doorWidth * scale;
+  plan.height = doorView!.doorHeight * scale;
+  const context = plan.getContext("2d")!;
+  context.fillStyle = doorColourAsCss();
+  context.fillRect(0, 0, plan.width, plan.height);
+  context.fillStyle = "#2a2d33";
+  for (const blocked of everyBlockedArea()) context.fillRect(blocked.x * scale, blocked.y * scale, blocked.width * scale, blocked.height * scale);
+  for (const magnet of magnets) {
+    const place = chosenTargets.get(magnet.id)!;
+    context.drawImage(magnet.cutout, place.x * scale, place.y * scale, place.width * scale, place.height * scale);
+  }
+  const link = document.createElement("a");
+  link.download = "fridge-plan.png";
+  link.href = plan.toDataURL("image/png");
+  link.click();
+});
 
 // ---------------------------------------------------------------- screen 4: guide
 
@@ -945,7 +969,11 @@ async function runGuide(): Promise<void> {
       if (aMagnetMoved) saveState();
       element("instruction").textContent = latest.instruction;
       element("progress").textContent = `${latest.placedCount} of ${magnets.length} magnets are on their spot.`;
-      if (latest.reply) voice.sayNow(latest.reply, now);
+      if (latest.reply) {
+        voice.sayNow(latest.reply, now);
+        // Also on screen, for when the voice is muted or the room is noisy.
+        element("last-reply").textContent = latest.reply;
+      }
       if (!guide.isPausedNow) voice.say(latest.instruction, now, latest.isDirection);
       showGuideControls();
     }
@@ -973,6 +1001,11 @@ function drawGuideMarks(context: CanvasRenderingContext2D, output: GuideOutput, 
     context.strokeRect(output.putDownAt.x, output.putDownAt.y, output.putDownAt.width, output.putDownAt.height);
     context.setLineDash([]);
   }
+  // Spots a whole-door check found still empty or wrong.
+  context.strokeStyle = "#e0564f";
+  context.lineWidth = 2;
+  for (const spot of output.stillToFix) context.strokeRect(spot.x, spot.y, spot.width, spot.height);
+  context.lineWidth = 3;
   if (output.pickUpFrom) {
     context.strokeStyle = "#f2c744";
     context.strokeRect(output.pickUpFrom.x - 3, output.pickUpFrom.y - 3, output.pickUpFrom.width + 6, output.pickUpFrom.height + 6);
@@ -1095,6 +1128,10 @@ function showGuideControls(): void {
   element("pause-guide").textContent = activeGuide?.isPausedNow ? "Continue (P)" : "Pause (P)";
 }
 
+element("check-door").addEventListener("click", (event) => {
+  (event.currentTarget as HTMLButtonElement).blur();
+  activeGuide?.hearCommand("check");
+});
 element("mute-voice").addEventListener("click", (event) => {
   (event.currentTarget as HTMLButtonElement).blur();
   toggleMute();
@@ -1122,6 +1159,8 @@ window.addEventListener("keydown", (event) => {
     toggleMute();
   } else if (event.code === "KeyP") {
     togglePause();
+  } else if (event.code === "KeyC") {
+    activeGuide?.hearCommand("check");
   }
 });
 
