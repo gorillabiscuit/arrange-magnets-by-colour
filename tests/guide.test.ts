@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Rect } from "../src/geometry";
 import { Guide, GuidedMagnet, GuideOutput } from "../src/guide";
 import { DOOR_HEIGHT, DOOR_WIDTH, drawDoor, Hand, handPointsOver, PictureMagnet } from "./door_pictures";
+import { SPOKEN_COMMANDS } from "../src/voice_commands";
 
 const at = (x: number, y: number): Rect => ({ x, y, width: 40, height: 40 });
 
@@ -55,6 +56,22 @@ class Session {
     }
     return output;
   }
+}
+
+/**
+ * What the speech recogniser would make of a sentence the app says: words it knows from the
+ * command phrases stay, and every other stretch of words becomes one "[unk]".
+ */
+function asTheRecogniserHearsIt(sentence: string): string {
+  const known = new Set(SPOKEN_COMMANDS.flatMap((entry) => entry.phrase.split(" ")));
+  return sentence
+    .toLowerCase()
+    .replace(/[^a-z' ]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => (known.has(word) ? word : "[unk]"))
+    .filter((word, i, words) => !(word === "[unk]" && words[i - 1] === "[unk]"))
+    .join(" ");
 }
 
 describe("the guide", () => {
@@ -179,7 +196,19 @@ describe("the guide", () => {
       record(session.look(1));
     }
     expect(spoken.some((sentence) => sentence.startsWith("Finished"))).toBe(true);
-    for (const sentence of spoken) expect(commandFromHeardText(sentence.replace(/[.,]/g, ""))).toBeNull();
+    // Also the reply to "check" while a magnet is being carried.
+    const carrying = new Session();
+    carrying.look();
+    carrying.onTheDoor.delete("paris");
+    carrying.look();
+    carrying.guide.hearCommand("check");
+    record(carrying.look(1));
+    for (const sentence of spoken) {
+      expect(commandFromHeardText(asTheRecogniserHearsIt(sentence)), sentence).toBeNull();
+      // Stricter still, because the recogniser may swallow some words: no command phrase appears in it at all.
+      const words = ` ${sentence.toLowerCase().replace(/[^a-z' ]/g, " ").split(/\s+/).filter(Boolean).join(" ")} `;
+      for (const entry of SPOKEN_COMMANDS) expect(words.includes(` ${entry.phrase} `), `"${sentence}" contains "${entry.phrase}"`).toBe(false);
+    }
   });
 
   describe("seeing the door", () => {
@@ -255,6 +284,24 @@ describe("the guide", () => {
     });
   });
 
+  it("after 'undo', waits to see the magnet placed again instead of accepting what is already on its spot", () => {
+    const session = new Session();
+    session.look();
+    session.onTheDoor.delete("paris");
+    session.look();
+    session.onTheDoor.set("paris", at(300, 100));
+    expect(session.look(2).instruction).toMatch(/^Yes\./);
+    session.guide.hearCommand("undo");
+    const afterUndo = session.look(4);
+    expect(afterUndo.instruction).not.toMatch(/^Yes/);
+    expect(afterUndo.placedCount).toBe(1); // only Oslo
+    // Put down again: now it counts.
+    session.onTheDoor.delete("paris");
+    session.look(2);
+    session.onTheDoor.set("paris", at(300, 100));
+    expect(session.look(2).instruction).toMatch(/^Yes\./);
+  });
+
   describe("spoken wording for someone not looking at the screen", () => {
     it("says out loud when 'done' counts a magnet that was never picked up", () => {
       const session = new Session();
@@ -313,7 +360,7 @@ describe("the guide", () => {
       session.guide.hearCommand("continue");
       session.guide.hearCommand("check");
       const output = session.look(1);
-      expect(output.reply).toBe("2 in place, 1 to fix. The red outlines show where.");
+      expect(output.reply).toBe("2 in place, 1 to fix. The red outlines show the spots.");
       expect(output.stillToFix).toEqual([at(300, 300)]); // Rome's spot
       expect(output.instruction).toBe("Pick up Rome, bottom left.");
     });
@@ -325,6 +372,39 @@ describe("the guide", () => {
       }, { rome: { pattern: 1 } });
       session.guide.hearCommand("check");
       expect(session.look(1).reply).not.toMatch(/^2 in place/);
+    });
+
+    it("finds a magnet moved to a wrong spot, so the guide does not think it was just lifted", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("pause");
+      session.onTheDoor.set("rome", at(120, 300)); // moved, but not to its spot
+      session.look();
+      session.guide.hearCommand("continue");
+      session.guide.hearCommand("check");
+      expect(session.look(1).reply).toBe("1 in place, 2 to fix. The red outlines show the spots.");
+      // Rome's old spot is empty now; that must not read as Rome being lifted.
+      expect(session.look(4).instruction).toBe("Pick up Paris, top left.");
+    });
+
+    it("catches a magnet counted as placed by a mistaken 'done'", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("done"); // Paris counted as placed, but it never moved
+      session.look(1);
+      session.guide.hearCommand("check");
+      expect(session.look(1).reply).toBe("1 in place, 2 to fix. The red outlines show the spots.");
+    });
+
+    it("says which magnets it cannot find", () => {
+      const session = new Session();
+      session.look();
+      session.guide.hearCommand("pause");
+      session.onTheDoor.delete("rome"); // taken off the door
+      session.look();
+      session.guide.hearCommand("continue");
+      session.guide.hearCommand("check");
+      expect(session.look(1).reply).toBe("1 in place, 2 to fix. The red outlines show the spots. I could not find Rome.");
     });
 
     it("says so when every magnet is in place", () => {

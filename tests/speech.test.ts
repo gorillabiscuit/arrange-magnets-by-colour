@@ -97,4 +97,34 @@ describe("the voice", () => {
     voice.say("Pick up Paris, top left.", 200, false);
     expect(speech.spoken).toEqual(["Pick up Paris, top left."]);
   });
+
+  it("says an instruction again when the guide comes back to it after a different one", () => {
+    const voice = new Voice();
+    voice.say("Pick up Paris, top left.", 0, false);
+    speech.finishSentence();
+    voice.say("No, that is Rome. Put it back, bottom left.", 3000, false);
+    speech.finishSentence();
+    voice.say("Pick up Paris, top left.", 6000, false);
+    expect(speech.spoken).toEqual(["Pick up Paris, top left.", "No, that is Rome. Put it back, bottom left.", "Pick up Paris, top left."]);
+  });
+
+  it("does not say an instruction again just because steering directions came in between", () => {
+    const voice = new Voice();
+    voice.say("Paris goes top right.", 0, false);
+    speech.finishSentence();
+    voice.say("Left.", 3000, true);
+    speech.finishSentence();
+    voice.say("Paris goes top right.", 6000, false);
+    expect(speech.spoken).toEqual(["Paris goes top right.", "Left."]);
+  });
+
+  it("keeps a short-lived 'Yes.' that arrives while an instruction is being said, and says it once the voice is free", () => {
+    const voice = new Voice();
+    voice.say("Paris goes top right, left of Rome.", 0, false);
+    voice.say("Yes. That's 10, 75 to go. Pick up Oslo, bottom left.", 200, false); // busy: kept
+    voice.say("Pick up Oslo, bottom left.", 400, false); // the guide's next check, still busy
+    speech.finishSentence();
+    voice.say("Pick up Oslo, bottom left.", 600, false);
+    expect(speech.spoken).toEqual(["Paris goes top right, left of Rome.", "Yes. That's 10, 75 to go. Pick up Oslo, bottom left."]);
+  });
 });

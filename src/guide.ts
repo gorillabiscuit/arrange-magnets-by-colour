@@ -48,7 +48,8 @@ export interface GuideOutput {
 type Stage =
   | { name: "waiting_for_pick_up"; move: NextMove }
   | { name: "lifted_magnet_must_go_back"; move: NextMove; liftedMagnetId: string; why: "already_in_place" | "its_spot_is_taken" }
-  | { name: "carrying"; move: NextMove; startedAt: number | null }
+  /** `afterUndo`: the magnet is only accepted once it is seen being put down again, not just found on its spot. */
+  | { name: "carrying"; move: NextMove; startedAt: number | null; afterUndo?: boolean }
   | { name: "finished" };
 
 /** A reading must repeat this many checks in a row before it is believed, so one odd frame changes nothing. */
@@ -57,6 +58,10 @@ const CHECKS_IN_A_ROW_TO_BELIEVE = 2;
 const LIKENESS_OF_A_MAGNET_THAT_IS_THERE = 0.5;
 /** Below this likeness a magnet's picture counts as gone from its spot. The gap to the line above stops flickering. */
 const LIKENESS_OF_A_MAGNET_THAT_IS_GONE = 0.3;
+/** Searching the whole door for one magnet takes a few tenths of a second, so a check looks for at most this many. */
+const MOST_MAGNETS_SEARCHED_FOR_PER_CHECK = 15;
+/** A magnet found by searching the whole door must match more closely, since look-alikes elsewhere can match too. */
+const LIKENESS_OF_A_MAGNET_FOUND_BY_SEARCH = 0.65;
 /** A magnet that is still there may sit a few pixels from where it was last seen; it is searched for this far around. */
 const PIXELS_A_MAGNET_MAY_HAVE_SHIFTED = 3;
 
@@ -77,6 +82,7 @@ const MILLISECONDS_TO_SAY_WHERE_IT_GOES = 2500;
 export class Guide {
   private currentStage!: Stage;
   private wholeDoorCheckAsked = false;
+  private wholeDoorSearchesLeft = 0;
   /** Ids of the magnets the last whole-door check found not on their spot. */
   private idsStillToFix = new Set<string>();
   /** The door as it looked after the last thing that happened; changes are measured against it. */
@@ -85,7 +91,8 @@ export class Guide {
   private readonly appearances = new Map<string, MagnetAppearance>();
   private isPaused = false;
   private replyWaitingToBeSpoken: string | null = null;
-  private lastAcceptedMove: NextMove | null = null;
+  /** The last move accepted, and where its magnet was before it, so "undo" can put things back. */
+  private lastAcceptedMove: (NextMove & { magnetWasAt: Rect }) | null = null;
   private readonly magnetIdsToLeaveForLater = new Set<string>();
   private readonly checksInARow = new Map<string, number>();
   private readonly placementTolerance: number;
@@ -178,7 +185,7 @@ export class Guide {
       case "where":
         this.replyWaitingToBeSpoken =
           stage.name === "lifted_magnet_must_go_back"
-            ? `Back where it was, ${this.placeInWords(rectCentre(magnetInPlay.current))}.`
+            ? `Put it back, ${this.placeInWords(rectCentre(magnetInPlay.current))}.`
             : `It goes ${this.spotInWords(stage.move.destination, stage.move.magnetId)}.`;
         break;
       case "undo":
@@ -186,8 +193,10 @@ export class Guide {
           this.replyWaitingToBeSpoken = "There is nothing to go back to.";
         } else {
           this.checksInARow.clear();
-          this.stage = { name: "carrying", move: this.lastAcceptedMove, startedAt: null };
           const backTo = this.lastAcceptedMove;
+          // The magnet no longer counts as placed, and is not accepted again just because something is on its spot.
+          this.magnetById(backTo.magnetId).current = backTo.magnetWasAt;
+          this.stage = { name: "carrying", move: backTo, startedAt: null, afterUndo: true };
           this.replyWaitingToBeSpoken = `Back to ${this.magnetById(backTo.magnetId).name}. It goes ${this.spotInWords(backTo.destination, backTo.magnetId)}.`;
           this.lastAcceptedMove = null;
         }
@@ -195,6 +204,7 @@ export class Guide {
       case "check":
         // Done on the next camera picture, which the check needs.
         this.wholeDoorCheckAsked = true;
+        this.wholeDoorSearchesLeft = MOST_MAGNETS_SEARCHED_FOR_PER_CHECK;
         break;
       case "how_many_left":
         this.replyWaitingToBeSpoken = `${this.magnets.length - this.placedCount()} to go.`;
@@ -206,8 +216,9 @@ export class Guide {
   confirmCurrentMoveByHand(): void {
     if (this.stage.name === "finished") return;
     if (this.stage.name !== "lifted_magnet_must_go_back") {
-      this.magnetById(this.stage.move.magnetId).current = this.stage.move.destination;
-      this.lastAcceptedMove = this.stage.move;
+      const magnet = this.magnetById(this.stage.move.magnetId);
+      this.lastAcceptedMove = { ...this.stage.move, magnetWasAt: magnet.current };
+      magnet.current = this.stage.move.destination;
     }
     this.stage = this.stageForNextMove();
   }
@@ -254,17 +265,30 @@ export class Guide {
   private guideToDestination(stage: Extract<Stage, { name: "carrying" }>, observation: Seen): GuideOutput {
     stage.startedAt ??= observation.nowMilliseconds;
     const magnet = this.magnetById(stage.move.magnetId);
+    if (stage.afterUndo) {
+      // After "undo" the magnet may still be on its spot. Once it is seen gone from there, it is being
+      // placed again: start measuring changes from that moment and accept it the usual way.
+      const spot = stage.move.destination;
+      const appearance = this.appearances.get(magnet.id)!;
+      const likenessOnSpot = bestMatchWithin(appearance, observation.grey, observation.picture, growRect(spot, PIXELS_A_MAGNET_MAY_HAVE_SHIFTED))?.likeness ?? 0;
+      if (!this.handIsNear(spot, observation) && likenessOnSpot < LIKENESS_OF_A_MAGNET_THAT_IS_GONE) {
+        stage.afterUndo = false;
+        this.stillPicture = observation.grey;
+      }
+    }
     const destinationCentre = rectCentre(stage.move.destination);
     // Also look for it right on its spot: a quick move can be over before the still picture that
     // changes are measured against was taken, and then no change would show.
-    const whereItIsNow = this.findPutDownMagnet(magnet, destinationCentre, observation) ?? this.findOnItsSpot(magnet, stage.move.destination, observation);
+    const whereItIsNow =
+      this.findPutDownMagnet(magnet, destinationCentre, observation) ??
+      (stage.afterUndo ? null : this.findOnItsSpot(magnet, stage.move.destination, observation));
 
     if (whereItIsNow) {
       const offBy = subtract(rectCentre(whereItIsNow), destinationCentre);
       const isOnTheSpot = Math.hypot(offBy.x, offBy.y) <= this.placementTolerance;
       if (this.believed("on_the_spot", isOnTheSpot)) {
+        this.lastAcceptedMove = { ...stage.move, magnetWasAt: magnet.current };
         magnet.current = whereItIsNow;
-        this.lastAcceptedMove = stage.move;
         this.stage = this.stageForNextMove();
         // Every tenth magnet gets a count, so a long session has milestones you can hear.
         const placed = this.placedCount();
@@ -395,25 +419,64 @@ export class Guide {
    */
   private checkWholeDoor(observation: Seen): void {
     if (this.stage.name === "lifted_magnet_must_go_back" || this.stage.name === "carrying") {
-      this.replyWaitingToBeSpoken = "Finish this one first, then say check.";
+      this.replyWaitingToBeSpoken = "Finish this one first, then try again.";
       return;
     }
+    const toSearchFor: GuidedMagnet[] = [];
+    const confirmed: Rect[] = [];
     for (const magnet of this.magnets) {
-      if (isOnItsTarget(magnet, this.placementTolerance)) continue;
-      const found = this.findOnItsSpot(magnet, magnet.target, observation);
-      // A look-alike magnet on the spot can match too. A magnet cannot be in two places, so it only
-      // counts as moved there if its picture is gone from where it was.
-      const stillWhereItWas = this.likenessAtItsSpot(magnet, observation) >= LIKENESS_OF_A_MAGNET_THAT_IS_THERE;
-      if (found && !stillWhereItWas) magnet.current = found;
+      const onItsSpot = this.findOnItsSpot(magnet, magnet.target, observation);
+      const alreadyCountedAsPlaced = isOnItsTarget(magnet, this.placementTolerance);
+      // A look-alike on the spot can match too. A magnet cannot be in two places, so it only counts
+      // as on its spot if its picture is gone from where it was before.
+      const stillWhereItWas = !alreadyCountedAsPlaced && this.likenessAtItsSpot(magnet, observation) >= LIKENESS_OF_A_MAGNET_THAT_IS_THERE;
+      if (onItsSpot && !stillWhereItWas) {
+        magnet.current = onItsSpot;
+        confirmed.push(onItsSpot);
+      } else if (stillWhereItWas) {
+        confirmed.push(magnet.current);
+      } else {
+        // Counted as placed but not seen there (a mistaken "done"), or moved somewhere else: look for it.
+        toSearchFor.push(magnet);
+      }
+    }
+    const notFound: GuidedMagnet[] = [];
+    for (const magnet of toSearchFor) {
+      const found = this.searchWholeDoor(magnet, observation, confirmed);
+      if (found) {
+        magnet.current = found;
+        confirmed.push(found);
+      } else {
+        notFound.push(magnet);
+      }
     }
     const stillToFix = this.magnets.filter((magnet) => !isOnItsTarget(magnet, this.placementTolerance));
     this.idsStillToFix = new Set(stillToFix.map((magnet) => magnet.id));
     this.stage = this.stageForNextMove();
     const placed = this.magnets.length - stillToFix.length;
+    const missing =
+      notFound.length === 0
+        ? ""
+        : ` I could not find ${notFound.slice(0, 3).map((magnet) => magnet.name).join(", ")}${notFound.length > 3 ? ` and ${notFound.length - 3} more` : ""}.`;
     this.replyWaitingToBeSpoken =
       stillToFix.length === 0
         ? `All ${placed} magnets are in place.`
-        : `${placed} in place, ${stillToFix.length} to fix. The red outlines show where.`;
+        : `${placed} in place, ${stillToFix.length} to fix. The red outlines show the spots.${missing}`;
+  }
+
+  /**
+   * Looks for a magnet anywhere on the door, for when it was moved without the guide watching.
+   * Slow (the whole door is searched), so only a limited number are looked for per check.
+   */
+  private searchWholeDoor(magnet: GuidedMagnet, observation: Seen, takenSpots: Rect[]): Rect | null {
+    if (this.wholeDoorSearchesLeft <= 0) return null;
+    this.wholeDoorSearchesLeft--;
+    const everywhere = { x: 0, y: 0, width: this.doorWidth, height: this.doorHeight };
+    const match = bestMatchWithin(this.appearances.get(magnet.id)!, observation.grey, observation.picture, everywhere);
+    if (!match || match.likeness < LIKENESS_OF_A_MAGNET_FOUND_BY_SEARCH) return null;
+    const area = match.box.width * match.box.height;
+    if (takenSpots.some((spot) => overlapArea(spot, match.box) > 0.5 * area)) return null; // that is another magnet
+    return match.box;
   }
 
   /** The magnet, if its picture is on (or within a few pixels of) the given spot and no hand is over it. */
